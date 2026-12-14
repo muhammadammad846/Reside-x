@@ -2,35 +2,37 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { apiFetch } from '@/lib/api';
+
+const demoAccounts = [
+  { role: 'Guest', email: 'guest@residex.com', pass: 'guest123' },
+  { role: 'Host', email: 'host@residex.com', pass: 'host123' },
+  { role: 'Admin', email: 'admin@residex.com', pass: 'admin123' },
+];
 
 export default function LoginPage() {
   const router = useRouter();
   const [form, setForm] = useState({ email: '', password: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-
-  // Mock credentials for demo
-  const mockUsers = [
-    { email: 'guest@residex.com', password: 'guest123', role: 'guest' },
-    { email: 'host@residex.com', password: 'host123', role: 'host' },
-    { email: 'admin@residex.com', password: 'admin123', role: 'admin' },
-  ];
+  const [showForgotInfo, setShowForgotInfo] = useState(false);
 
   const handleLogin = async (e) => {
     e.preventDefault();
     setLoading(true);
     setError('');
 
-    await new Promise(r => setTimeout(r, 1200));
+    try {
+      const { user } = await apiFetch('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(form),
+      });
 
-    const user = mockUsers.find(u => u.email === form.email && u.password === form.password);
-    if (user) {
-      localStorage.setItem('residex_user', JSON.stringify(user));
       if (user.role === 'guest') router.push('/guest/dashboard');
       else if (user.role === 'host') router.push('/host/dashboard');
       else router.push('/admin/dashboard');
-    } else {
-      setError('Invalid email or password. Try the demo credentials below.');
+    } catch (err) {
+      setError(err.message || 'Invalid email or password.');
       setLoading(false);
     }
   };
@@ -73,15 +75,23 @@ export default function LoginPage() {
             <p style={{ color: '#6b7280', fontSize: 14 }}>Access your ResideX account</p>
           </div>
 
-          {/* Demo hints */}
+          {/* Demo hints (click to auto-fill) */}
           <div className="glass-card" style={{ padding: '14px 18px', marginBottom: 28, borderColor: 'rgba(212,175,55,0.3)' }}>
-            <p style={{ color: '#D4AF37', fontSize: 12, fontWeight: 700, marginBottom: 8, letterSpacing: '0.05em' }}>🔑 DEMO CREDENTIALS</p>
-            {[
-              { role: 'Guest', email: 'guest@residex.com', pass: 'guest123' },
-              { role: 'Host', email: 'host@residex.com', pass: 'host123' },
-              { role: 'Admin', email: 'admin@residex.com', pass: 'admin123' },
-            ].map(c => (
-              <div key={c.role} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+            <p style={{ color: '#D4AF37', fontSize: 12, fontWeight: 700, marginBottom: 8, letterSpacing: '0.05em' }}>
+              🔑 DEMO CREDENTIALS (CLICK TO FILL)
+            </p>
+            {demoAccounts.map(c => (
+              <div
+                key={c.role}
+                onClick={() => setForm({ email: c.email, password: c.pass })}
+                style={{
+                  display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                  marginBottom: 4, padding: '4px 6px', borderRadius: 6, cursor: 'pointer',
+                  transition: 'background 0.2s',
+                }}
+                onMouseOver={e => e.currentTarget.style.background = 'rgba(212,175,55,0.08)'}
+                onMouseOut={e => e.currentTarget.style.background = 'transparent'}
+              >
                 <span className="badge badge-gold" style={{ fontSize: 10 }}>{c.role}</span>
                 <span style={{ color: '#9ca3af', fontSize: 11 }}>{c.email} / {c.pass}</span>
               </div>
@@ -113,9 +123,23 @@ export default function LoginPage() {
               />
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 28 }}>
-              <a href="#" style={{ color: '#D4AF37', fontSize: 13, textDecoration: 'none' }}>Forgot password?</a>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 20 }}>
+              <button
+                type="button"
+                onClick={() => setShowForgotInfo(!showForgotInfo)}
+                style={{ background: 'none', border: 'none', color: '#D4AF37', fontSize: 13, cursor: 'pointer' }}
+              >
+                Forgot password?
+              </button>
             </div>
+
+            {showForgotInfo && (
+              <div style={{ background: 'rgba(212,175,55,0.08)', border: '1px solid rgba(212,175,55,0.25)', borderRadius: 8, padding: '10px 14px', marginBottom: 20 }}>
+                <p style={{ color: '#d1d5db', fontSize: 12, lineHeight: 1.5 }}>
+                  You can use one of the demo accounts above or create a new account via Sign Up. Once signed in, you can change your password anytime from your Profile tab.
+                </p>
+              </div>
+            )}
 
             {error && (
               <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '12px 16px', marginBottom: 20 }}>

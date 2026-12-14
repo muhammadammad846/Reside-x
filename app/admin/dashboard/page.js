@@ -1,60 +1,98 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-
-const allHosts = [
-  { id: 1, name: 'Marcus Leonetti', email: 'marcus@example.com', properties: 3, earnings: 18760, bookings: 27, rating: 4.9, joined: 'Jan 2025', status: 'Active', avatar: 'ML' },
-  { id: 2, name: 'Elena Kowalski', email: 'elena@example.com', properties: 2, earnings: 12400, bookings: 18, rating: 4.8, joined: 'Mar 2025', status: 'Active', avatar: 'EK' },
-  { id: 3, name: 'Ahmed Rahman', email: 'ahmed@example.com', properties: 4, earnings: 31200, bookings: 42, rating: 4.7, joined: 'Feb 2025', status: 'Active', avatar: 'AR' },
-  { id: 4, name: 'Sofia Marini', email: 'sofia@example.com', properties: 1, earnings: 4800, bookings: 10, rating: 4.6, joined: 'May 2025', status: 'Suspended', avatar: 'SM' },
-  { id: 5, name: 'Nikos Papadopoulos', email: 'nikos@example.com', properties: 2, earnings: 9600, bookings: 15, rating: 4.9, joined: 'Apr 2025', status: 'Active', avatar: 'NP' },
-];
-
-const allGuests = [
-  { id: 1, name: 'Sarah Mitchell', email: 'sarah@example.com', bookings: 5, spent: 8200, joined: 'Feb 2025', status: 'Active', avatar: 'SM' },
-  { id: 2, name: 'James Khoury', email: 'james@example.com', bookings: 8, spent: 14500, joined: 'Jan 2025', status: 'Active', avatar: 'JK' },
-  { id: 3, name: 'Amara Osei', email: 'amara@example.com', bookings: 3, spent: 4100, joined: 'Jun 2025', status: 'Active', avatar: 'AO' },
-  { id: 4, name: 'Tom Bradley', email: 'tom@example.com', bookings: 1, spent: 850, joined: 'Sep 2025', status: 'Flagged', avatar: 'TB' },
-];
-
-const activities = [
-  { icon: '🏡', text: 'Marcus Leonetti listed a new property in Dubai', time: '2 min ago', type: 'host' },
-  { icon: '📅', text: 'Sarah Mitchell booked "Azure Ocean Villa" for Dec 14-20', time: '15 min ago', type: 'booking' },
-  { icon: '⭐', text: 'James Khoury left a 5-star review on "Skyline Penthouse"', time: '1 hour ago', type: 'review' },
-  { icon: '🚨', text: 'Tom Bradley flagged for suspicious activity', time: '2 hours ago', type: 'alert' },
-  { icon: '💰', text: 'Payout of $4,200 processed to Ahmed Rahman', time: '3 hours ago', type: 'payout' },
-  { icon: '👤', text: 'New guest registration: Amara Osei', time: '5 hours ago', type: 'register' },
-];
+import { apiFetch, formatMemberSince } from '@/lib/api';
 
 export default function AdminDashboard() {
   const router = useRouter();
   const [user, setUser] = useState(null);
   const [activeTab, setActiveTab] = useState('overview');
-  const [hosts, setHosts] = useState(allHosts);
-  const [guests, setGuests] = useState(allGuests);
+  const [hosts, setHosts] = useState([]);
+  const [guests, setGuests] = useState([]);
+  const [activities, setActivities] = useState([]);
+  const [reports, setReports] = useState({
+    grossRevenue: 0,
+    commission: 0,
+    totalBookings: 0,
+    avgBookingValue: 0,
+    totalProperties: 0,
+    availabilityRate: 0,
+  });
   const [deleteModal, setDeleteModal] = useState(null);
   const [searchHosts, setSearchHosts] = useState('');
   const [searchGuests, setSearchGuests] = useState('');
 
-  useEffect(() => {
-    const u = localStorage.getItem('residex_user');
-    if (!u) { router.push('/login'); return; }
-    const parsed = JSON.parse(u);
-    if (parsed.role !== 'admin') { router.push('/login'); return; }
-    setUser(parsed);
+  const loadAdminOverview = useCallback(async () => {
+    const data = await apiFetch('/api/admin/overview');
+    setHosts(data.hosts || []);
+    setGuests(data.guests || []);
+    setActivities(data.activities || []);
+    if (data.reports) setReports(data.reports);
   }, []);
 
-  const handleDeleteHost = (id) => { setHosts(hosts.filter(h => h.id !== id)); setDeleteModal(null); };
-  const handleDeleteGuest = (id) => { setGuests(guests.filter(g => g.id !== id)); setDeleteModal(null); };
-  const toggleHostStatus = (id) => setHosts(hosts.map(h => h.id === id ? { ...h, status: h.status === 'Active' ? 'Suspended' : 'Active' } : h));
+  useEffect(() => {
+    let active = true;
+    async function init() {
+      try {
+        const { user: me } = await apiFetch('/api/auth/me');
+        if (!active) return;
+        if (me.role !== 'admin') {
+          router.push('/login');
+          return;
+        }
+        setUser(me);
+        await loadAdminOverview();
+      } catch {
+        router.push('/login');
+      }
+    }
+    init();
+    return () => { active = false; };
+  }, [router, loadAdminOverview]);
 
-  const filteredHosts = hosts.filter(h => h.name.toLowerCase().includes(searchHosts.toLowerCase()) || h.email.toLowerCase().includes(searchHosts.toLowerCase()));
-  const filteredGuests = guests.filter(g => g.name.toLowerCase().includes(searchGuests.toLowerCase()));
+  const handleDeleteUser = async (id) => {
+    try {
+      await apiFetch(`/api/admin/users/${id}`, { method: 'DELETE' });
+      await loadAdminOverview();
+      setDeleteModal(null);
+    } catch (err) {
+      alert(err.message || 'Failed to remove user.');
+    }
+  };
 
-  const totalRevenue = hosts.reduce((s, h) => s + h.earnings, 0);
-  const totalBookings = hosts.reduce((s, h) => s + h.bookings, 0);
-  const totalProperties = hosts.reduce((s, h) => s + h.properties, 0);
+  const handleToggleStatus = async (id, nextStatus) => {
+    try {
+      await apiFetch(`/api/admin/users/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      await loadAdminOverview();
+    } catch (err) {
+      alert(err.message || 'Failed to update status.');
+    }
+  };
+
+  const handleSignOut = async () => {
+    await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    router.push('/');
+  };
+
+  const filteredHosts = hosts.filter(h =>
+    h.name.toLowerCase().includes(searchHosts.toLowerCase()) ||
+    h.email.toLowerCase().includes(searchHosts.toLowerCase())
+  );
+  const filteredGuests = guests.filter(g =>
+    g.name.toLowerCase().includes(searchGuests.toLowerCase()) ||
+    g.email.toLowerCase().includes(searchGuests.toLowerCase())
+  );
+
+  const totalRevenue = Number(reports.grossRevenue || 0);
+  const totalBookings = Number(reports.totalBookings || 0);
+  const totalProperties = Number(reports.totalProperties || 0);
+  const avgHostRating = hosts.length > 0
+    ? (hosts.reduce((s, h) => s + Number(h.rating || 4.8), 0) / hosts.length).toFixed(1)
+    : '4.8';
 
   const NavItem = ({ id, icon, label }) => (
     <button className={`sidebar-link ${activeTab === id ? 'active' : ''}`} onClick={() => setActiveTab(id)}>
@@ -88,13 +126,13 @@ export default function AdminDashboard() {
 
         <nav style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
           <NavItem id="overview" icon="📊" label="Overview" />
-          <NavItem id="hosts" icon="🏡" label="Manage Hosts" />
-          <NavItem id="guests" icon="👥" label="Manage Guests" />
+          <NavItem id="hosts" icon="🏡" label={`Manage Hosts (${hosts.length})`} />
+          <NavItem id="guests" icon="👥" label={`Manage Guests (${guests.length})`} />
           <NavItem id="activity" icon="📋" label="Activity Feed" />
           <NavItem id="reports" icon="📈" label="Reports" />
         </nav>
 
-        <button onClick={() => { localStorage.removeItem('residex_user'); router.push('/'); }}
+        <button onClick={handleSignOut}
           className="sidebar-link" style={{ marginTop: 16, color: '#ef4444', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: 16 }}>
           <span>🚪</span><span>Sign Out</span>
         </button>
@@ -127,7 +165,7 @@ export default function AdminDashboard() {
               {[
                 { label: 'Total Hosts', value: hosts.length, icon: '🏡', color: '#D4AF37', sub: `${hosts.filter(h => h.status === 'Active').length} active` },
                 { label: 'Total Guests', value: guests.length, icon: '👥', color: '#60a5fa', sub: 'registered users' },
-                { label: 'Platform Revenue', value: `$${(totalRevenue * 0.12).toLocaleString()}`, icon: '💰', color: '#4ade80', sub: '12% commission' },
+                { label: 'Platform Commission', value: `$${Number(reports.commission || 0).toLocaleString()}`, icon: '💰', color: '#4ade80', sub: '12% of confirmed' },
                 { label: 'Total Bookings', value: totalBookings, icon: '📅', color: '#a78bfa', sub: 'all time' },
               ].map(s => (
                 <div key={s.label} className="stat-card" style={{ position: 'relative', overflow: 'hidden' }}>
@@ -142,7 +180,7 @@ export default function AdminDashboard() {
             <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: 24 }}>
               <div className="glass-card" style={{ padding: 24 }}>
                 <h3 style={{ color: '#fff', fontWeight: 700, marginBottom: 20, fontSize: 16 }}>Top Hosts by Earnings</h3>
-                {[...hosts].sort((a, b) => b.earnings - a.earnings).slice(0, 4).map((h, i) => (
+                {[...hosts].sort((a, b) => Number(b.earnings) - Number(a.earnings)).slice(0, 4).map((h, i) => (
                   <div key={h.id} style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16, padding: '10px', borderRadius: 10, background: 'rgba(255,255,255,0.02)' }}>
                     <div style={{ width: 28, height: 28, borderRadius: '50%', background: i === 0 ? 'linear-gradient(135deg, #D4AF37, #f5d98a)' : 'rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 800, color: i === 0 ? '#080810' : '#9ca3af', flexShrink: 0 }}>
                       {i + 1}
@@ -152,7 +190,7 @@ export default function AdminDashboard() {
                       <div style={{ color: '#fff', fontWeight: 600, fontSize: 13 }}>{h.name}</div>
                       <div style={{ color: '#9ca3af', fontSize: 11 }}>{h.properties} properties · {h.bookings} bookings</div>
                     </div>
-                    <div style={{ color: '#D4AF37', fontWeight: 800, fontSize: 14 }}>${h.earnings.toLocaleString()}</div>
+                    <div style={{ color: '#D4AF37', fontWeight: 800, fontSize: 14 }}>${Number(h.earnings).toLocaleString()}</div>
                   </div>
                 ))}
               </div>
@@ -164,8 +202,8 @@ export default function AdminDashboard() {
                   { label: 'Active Hosts', value: hosts.filter(h => h.status === 'Active').length, color: '#4ade80' },
                   { label: 'Suspended Hosts', value: hosts.filter(h => h.status === 'Suspended').length, color: '#f87171' },
                   { label: 'Flagged Guests', value: guests.filter(g => g.status === 'Flagged').length, color: '#fb923c' },
-                  { label: 'Avg Host Rating', value: (hosts.reduce((s, h) => s + h.rating, 0) / hosts.length).toFixed(1) + '★', color: '#D4AF37' },
-                  { label: 'Platform Commission (12%)', value: `$${(totalRevenue * 0.12).toLocaleString()}`, color: '#4ade80' },
+                  { label: 'Avg Host Rating', value: `${avgHostRating}★`, color: '#D4AF37' },
+                  { label: 'Platform Commission (12%)', value: `$${Number(reports.commission || 0).toLocaleString()}`, color: '#4ade80' },
                 ].map(item => (
                   <div key={item.label} style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
                     <span style={{ color: '#9ca3af', fontSize: 13 }}>{item.label}</span>
@@ -202,12 +240,12 @@ export default function AdminDashboard() {
                       </td>
                       <td><span style={{ color: '#D4AF37', fontWeight: 700 }}>{h.properties}</span></td>
                       <td>{h.bookings}</td>
-                      <td style={{ color: '#4ade80', fontWeight: 700 }}>${h.earnings.toLocaleString()}</td>
+                      <td style={{ color: '#4ade80', fontWeight: 700 }}>${Number(h.earnings).toLocaleString()}</td>
                       <td style={{ color: '#D4AF37' }}>★ {h.rating}</td>
                       <td><span className={`badge ${h.status === 'Active' ? 'badge-green' : 'badge-red'}`}>{h.status}</span></td>
                       <td>
                         <div style={{ display: 'flex', gap: 6 }}>
-                          <button onClick={() => toggleHostStatus(h.id)}
+                          <button onClick={() => handleToggleStatus(h.id, h.status === 'Active' ? 'Suspended' : 'Active')}
                             style={{ background: h.status === 'Active' ? 'rgba(251,146,60,0.1)' : 'rgba(34,197,94,0.1)', border: `1px solid ${h.status === 'Active' ? 'rgba(251,146,60,0.3)' : 'rgba(34,197,94,0.3)'}`, color: h.status === 'Active' ? '#fb923c' : '#4ade80', borderRadius: 6, padding: '5px 10px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
                             {h.status === 'Active' ? '⏸ Suspend' : '▶ Activate'}
                           </button>
@@ -249,14 +287,22 @@ export default function AdminDashboard() {
                         </div>
                       </td>
                       <td>{g.bookings}</td>
-                      <td style={{ color: '#4ade80', fontWeight: 700 }}>${g.spent.toLocaleString()}</td>
-                      <td style={{ color: '#9ca3af' }}>{g.joined}</td>
-                      <td><span className={`badge ${g.status === 'Active' ? 'badge-green' : g.status === 'Flagged' ? 'badge-red' : 'badge-gold'}`}>{g.status}</span></td>
+                      <td style={{ color: '#4ade80', fontWeight: 700 }}>${Number(g.spent).toLocaleString()}</td>
+                      <td style={{ color: '#9ca3af' }}>{formatMemberSince(g.created_at)}</td>
+                      <td><span className={`badge ${g.status === 'Active' ? 'badge-green' : 'badge-red'}`}>{g.status}</span></td>
                       <td>
-                        <button onClick={() => setDeleteModal({ type: 'guest', data: g })}
-                          style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', borderRadius: 6, padding: '5px 12px', fontSize: 12, cursor: 'pointer', fontWeight: 600 }}>
-                          🗑️ Remove
-                        </button>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            onClick={() => handleToggleStatus(g.id, g.status === 'Active' ? 'Flagged' : 'Active')}
+                            style={{ background: g.status === 'Active' ? 'rgba(251,146,60,0.1)' : 'rgba(34,197,94,0.1)', border: `1px solid ${g.status === 'Active' ? 'rgba(251,146,60,0.3)' : 'rgba(34,197,94,0.3)'}`, color: g.status === 'Active' ? '#fb923c' : '#4ade80', borderRadius: 6, padding: '5px 10px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}
+                          >
+                            {g.status === 'Active' ? '🚩 Flag' : '✓ Unflag'}
+                          </button>
+                          <button onClick={() => setDeleteModal({ type: 'guest', data: g })}
+                            style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', borderRadius: 6, padding: '5px 12px', fontSize: 12, cursor: 'pointer', fontWeight: 600 }}>
+                            🗑️ Remove
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -272,13 +318,13 @@ export default function AdminDashboard() {
             <h3 style={{ color: '#fff', fontWeight: 700, marginBottom: 24, fontSize: 16 }}>Live Activity Feed</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
               {activities.map((a, i) => (
-                <div key={i} style={{ display: 'flex', gap: 16, padding: '16px 0', borderBottom: i < activities.length - 1 ? '1px solid rgba(255,255,255,0.05)' : 'none' }}>
+                <div key={a.id || i} style={{ display: 'flex', gap: 16, padding: '16px 0', borderBottom: i < activities.length - 1 ? '1px solid rgba(255,255,255,0.05)' : 'none' }}>
                   <div style={{ width: 42, height: 42, borderRadius: '50%', background: 'rgba(212,175,55,0.08)', border: '1px solid rgba(212,175,55,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, flexShrink: 0 }}>
                     {a.icon}
                   </div>
                   <div style={{ flex: 1 }}>
                     <p style={{ color: '#d1d5db', fontSize: 14, lineHeight: 1.6 }}>{a.text}</p>
-                    <span style={{ color: '#6b7280', fontSize: 12 }}>{a.time}</span>
+                    <span style={{ color: '#6b7280', fontSize: 12 }}>{a.created_at}</span>
                   </div>
                   <span className={`badge ${a.type === 'alert' ? 'badge-red' : a.type === 'booking' ? 'badge-green' : a.type === 'payout' ? 'badge-gold' : 'badge-blue'}`} style={{ fontSize: 10, alignSelf: 'flex-start', flexShrink: 0 }}>
                     {a.type.toUpperCase()}
@@ -294,15 +340,15 @@ export default function AdminDashboard() {
           <div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 20, marginBottom: 32 }}>
               {[
-                { label: 'Monthly Revenue', value: '$14,280', change: '+18%', icon: '📈' },
-                { label: 'New Users (This Month)', value: '234', change: '+32%', icon: '👥' },
-                { label: 'Properties Added', value: '18', change: '+7%', icon: '🏡' },
+                { label: 'Confirmed Gross Revenue', value: `$${totalRevenue.toLocaleString()}`, change: 'Live from bookings', icon: '📈' },
+                { label: 'Registered Users', value: String(hosts.length + guests.length), change: `${hosts.length} hosts · ${guests.length} guests`, icon: '👥' },
+                { label: 'Total Properties', value: String(totalProperties), change: `${reports.availabilityRate}% active`, icon: '🏡' },
               ].map(s => (
                 <div key={s.label} className="stat-card">
                   <div style={{ fontSize: 28, marginBottom: 12 }}>{s.icon}</div>
                   <div style={{ fontSize: 30, fontWeight: 800, color: '#D4AF37', marginBottom: 6 }}>{s.value}</div>
                   <div style={{ color: '#9ca3af', fontSize: 13, marginBottom: 4 }}>{s.label}</div>
-                  <div style={{ color: '#4ade80', fontSize: 12, fontWeight: 700 }}>{s.change} vs last month</div>
+                  <div style={{ color: '#4ade80', fontSize: 12, fontWeight: 700 }}>{s.change}</div>
                 </div>
               ))}
             </div>
@@ -311,12 +357,11 @@ export default function AdminDashboard() {
               <h3 style={{ color: '#fff', fontWeight: 700, marginBottom: 24 }}>Platform Health Summary</h3>
               {[
                 { metric: 'Total Platform Revenue (Gross)', value: `$${totalRevenue.toLocaleString()}` },
-                { metric: 'ResideX Commission (12%)', value: `$${(totalRevenue * 0.12).toLocaleString()}` },
-                { metric: 'Average Booking Value', value: '$1,240' },
-                { metric: 'Host Satisfaction Rate', value: '96%' },
-                { metric: 'Guest Satisfaction Rate', value: '94%' },
-                { metric: 'Property Availability Rate', value: '78%' },
-                { metric: 'Repeat Booking Rate', value: '62%' },
+                { metric: 'ResideX Commission (12%)', value: `$${Number(reports.commission || 0).toLocaleString()}` },
+                { metric: 'Average Confirmed Booking Value', value: `$${Number(reports.avgBookingValue || 0).toLocaleString()}` },
+                { metric: 'Total Properties Listed', value: String(totalProperties) },
+                { metric: 'Property Availability Rate', value: `${reports.availabilityRate}%` },
+                { metric: 'Total Bookings Processed', value: String(totalBookings) },
               ].map(item => (
                 <div key={item.metric} style={{ display: 'flex', justifyContent: 'space-between', padding: '14px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
                   <span style={{ color: '#9ca3af', fontSize: 14 }}>{item.metric}</span>
@@ -343,7 +388,7 @@ export default function AdminDashboard() {
             <div style={{ display: 'flex', gap: 12 }}>
               <button onClick={() => setDeleteModal(null)} className="btn-outline" style={{ flex: 1, justifyContent: 'center' }}>Cancel</button>
               <button
-                onClick={() => deleteModal.type === 'host' ? handleDeleteHost(deleteModal.data.id) : handleDeleteGuest(deleteModal.data.id)}
+                onClick={() => handleDeleteUser(deleteModal.data.id)}
                 style={{ flex: 1, background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(239,68,68,0.5)', color: '#f87171', borderRadius: 8, padding: '12px', fontWeight: 700, cursor: 'pointer', fontSize: 14 }}>
                 🗑️ Yes, Remove
               </button>

@@ -9,10 +9,14 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "jose": "^5.9.6",
     "next": "14.2.3",
     "react": "^18",
     "react-dom": "^18",
-    "lucide-react": "^0.378.0"
+    "lucide-react": "^0.378.0",
+    "sql.js": "^1.12.0",
+    "zod": "^3.23.8"
   },
   "devDependencies": {
     "tailwindcss": "^3.4.1",

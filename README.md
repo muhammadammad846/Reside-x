@@ -25,10 +25,10 @@ The homepage introduces the brand and gives users a clear path to sign in, regis
 The registration page allows a new user to create an account and select a role. Users can choose between Guest and Host. After registration, they are redirected to the corresponding dashboard.
 
 ### 3. Login system
-The login page includes demo accounts for quick testing. Each user logs in with a predetermined email and password and is automatically redirected to the correct dashboard based on role.
+Registration and login use the app's API routes, password hashing, and a signed authentication cookie. The database is initialized and seeded with demo accounts on first run.
 
 ### 4. Role-based dashboards
-The platform uses local storage to simulate user authentication. The user record stores the selected role, and the dashboard checks that role before allowing access. This means guests cannot access host or admin panels, and the same is true for other roles.
+The API checks the authenticated user's role before allowing access to protected operations and dashboards. Guest, host, and admin data is stored in a local SQLite database.
 
 ## User Roles and Their Functions
 
@@ -82,17 +82,19 @@ The admin dashboard is used to maintain quality, security, and control over the 
 - admin analytics dashboard
 - responsive and premium dark UI design
 - rich use of cards, tables, tabs, and property layouts
-- mock data to simulate a real working app without a backend
+- API routes for authentication, properties, bookings, favorites, reviews, and admin operations
 
-## Frontend Stack
+## Stack
 
 This project is built using:
 
 - Next.js
 - React
 - JavaScript
+- SQLite (`sql.js`) for local data persistence
+- JWT authentication with HTTP-only cookies
+- bcrypt password hashing
 - CSS styling with custom design patterns
-- localStorage for demo user session handling
 
 ## Demo Credentials
 
@@ -102,12 +104,21 @@ The application includes demo login accounts for testing:
 - Host: host@residex.com / host123
 - Admin: admin@residex.com / admin123
 
-These credentials are hardcoded in the demo login page so the app can simulate different user flows during development.
+These demo accounts are inserted into the local database on its first run.
+
+## Run Locally
+
+```bash
+npm install
+npm run dev
+```
+
+The app creates `data/residex.sqlite` locally when it starts; this database is intentionally excluded from Git. Set a unique `JWT_SECRET` in your deployment environment.
 
 ## Current Project Status
 
-The website is a frontend demo and prototype. It does not yet include a real database or API backend. Instead, it uses mock data and local browser storage to represent authentication and role-based access. This makes it useful for demonstrating the concept, user flow, and dashboard design to users or project reviewers.
+The project includes a Next.js API backend for authentication, profiles, properties, bookings, favorites, reviews, and admin operations. SQLite is used for local persistence; production deployments should use persistent storage and configure a unique `JWT_SECRET`.
 
 ## Summary
 
-ResideX is a luxury rental platform that demonstrates how a real booking marketplace can work. Guests explore and book desirable properties, hosts manage listings and income, and admins keep the platform running smoothly. The project is a strong front-end concept for a property rental website and is designed to showcase role-based user flows, demo authentication, and polished dashboard interfaces.
+ResideX is a luxury rental platform where guests explore and book properties, hosts manage listings, and admins oversee platform activity through role-based dashboards.

@@ -1,50 +1,219 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { apiFetch, formatDateRange, formatMemberSince } from '@/lib/api';
 
-const initialProperties = [
-  { id: 1, title: 'Lakeview Luxury Villa', location: 'Lake Como, Italy', price: 680, status: 'Active', bookings: 14, rating: 4.9, beds: 4, baths: 3, guests: 8, type: 'Villa', image: 'https://images.unsplash.com/photo-1613490493576-7fde63acd811?w=400&q=80', earnings: 9520 },
-  { id: 2, title: 'Desert Oasis Retreat', location: 'Dubai, UAE', price: 920, status: 'Active', bookings: 8, rating: 4.7, beds: 5, baths: 4, guests: 10, type: 'Villa', image: 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?w=400&q=80', earnings: 7360 },
-  { id: 3, title: 'Cliffside Ocean Bungalow', location: 'Bali, Indonesia', price: 380, status: 'Paused', bookings: 5, rating: 4.6, beds: 2, baths: 2, guests: 4, type: 'Bungalow', image: 'https://images.unsplash.com/photo-1596178060671-7a80dc8059ea?w=400&q=80', earnings: 1900 },
+const AMENITY_PRESETS = [
+  'High-Speed Wi-Fi',
+  'Air Conditioning',
+  'Solar / Backup Power',
+  'Free Parking',
+  '24/7 Security',
+  'Mountain View',
+  'Equipped Kitchen',
+  'Private Lawn',
 ];
 
 export default function HostDashboard() {
   const router = useRouter();
   const [user, setUser] = useState(null);
   const [activeTab, setActiveTab] = useState('overview');
-  const [properties, setProperties] = useState(initialProperties);
+  const [properties, setProperties] = useState([]);
+  const [bookings, setBookings] = useState([]);
+  const [summary, setSummary] = useState({ totalEarnings: 0, pendingPayout: 0, totalBookings: 0 });
   const [showAddModal, setShowAddModal] = useState(false);
   const [editModal, setEditModal] = useState(null);
   const [deleteConfirm, setDeleteConfirm] = useState(null);
-  const [newProp, setNewProp] = useState({ title: '', location: '', price: '', beds: '', baths: '', guests: '', type: 'Villa', image: '' });
+  const [newProp, setNewProp] = useState({
+    title: '',
+    location: '',
+    description: '',
+    amenities: ['High-Speed Wi-Fi', 'Solar / Backup Power', 'Free Parking'],
+    price: '',
+    beds: '',
+    baths: '',
+    guests: '',
+    type: 'Villa',
+    image: '',
+  });
+  const [formError, setFormError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [editProfileModal, setEditProfileModal] = useState(false);
+  const [profileForm, setProfileForm] = useState({ name: '', currentPassword: '', newPassword: '' });
+  const [profileError, setProfileError] = useState('');
 
-  useEffect(() => {
-    const u = localStorage.getItem('residex_user');
-    if (!u) { router.push('/login'); return; }
-    const parsed = JSON.parse(u);
-    if (parsed.role !== 'host') { router.push('/login'); return; }
-    setUser(parsed);
+  const loadHostData = useCallback(async () => {
+    const [propsRes, bookingsRes] = await Promise.all([
+      apiFetch('/api/host/properties'),
+      apiFetch('/api/bookings'),
+    ]);
+    setProperties(propsRes.properties || []);
+    setSummary(propsRes.summary || { totalEarnings: 0, pendingPayout: 0, totalBookings: 0 });
+    setBookings(bookingsRes.bookings || []);
   }, []);
 
-  const handleAdd = () => {
-    if (!newProp.title || !newProp.location || !newProp.price) { alert('Please fill all required fields.'); return; }
-    const prop = { ...newProp, id: Date.now(), price: Number(newProp.price), beds: Number(newProp.beds) || 1, baths: Number(newProp.baths) || 1, guests: Number(newProp.guests) || 2, status: 'Active', bookings: 0, rating: 0, earnings: 0, image: newProp.image || 'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?w=400&q=80' };
-    setProperties([...properties, prop]);
-    setNewProp({ title: '', location: '', price: '', beds: '', baths: '', guests: '', type: 'Villa', image: '' });
-    setShowAddModal(false);
+  useEffect(() => {
+    let active = true;
+    async function init() {
+      try {
+        const { user: me } = await apiFetch('/api/auth/me');
+        if (!active) return;
+        if (me.role !== 'host') {
+          router.push('/login');
+          return;
+        }
+        setUser(me);
+        setProfileForm({ name: me.name || '', currentPassword: '', newPassword: '' });
+        await loadHostData();
+      } catch {
+        router.push('/login');
+      }
+    }
+    init();
+    return () => { active = false; };
+  }, [router, loadHostData]);
+
+  const toggleNewAmenity = (item) => {
+    setNewProp(prev => ({
+      ...prev,
+      amenities: prev.amenities.includes(item)
+        ? prev.amenities.filter(a => a !== item)
+        : [...prev.amenities, item],
+    }));
   };
 
-  const handleEdit = () => {
-    setProperties(properties.map(p => p.id === editModal.id ? { ...editModal, price: Number(editModal.price) } : p));
-    setSaved(true); setTimeout(() => { setSaved(false); setEditModal(null); }, 1500);
+  const handleAdd = async () => {
+    setFormError('');
+    if (!newProp.title || !newProp.location || !newProp.price) {
+      setFormError('Please fill in Title, Location, and Price per Night.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await apiFetch('/api/properties', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: newProp.title,
+          location: newProp.location,
+          description: newProp.description,
+          amenities: newProp.amenities,
+          price: Number(newProp.price),
+          beds: Number(newProp.beds) || 1,
+          baths: Number(newProp.baths) || 1,
+          guests: Number(newProp.guests) || 2,
+          type: newProp.type,
+          image: newProp.image,
+        }),
+      });
+      await loadHostData();
+      setNewProp({
+        title: '',
+        location: '',
+        description: '',
+        amenities: ['High-Speed Wi-Fi', 'Solar / Backup Power', 'Free Parking'],
+        price: '',
+        beds: '',
+        baths: '',
+        guests: '',
+        type: 'Villa',
+        image: '',
+      });
+      setShowAddModal(false);
+    } catch (err) {
+      setFormError(err.message || 'Failed to add property.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleDelete = (id) => { setProperties(properties.filter(p => p.id !== id)); setDeleteConfirm(null); };
+  const handleEdit = async () => {
+    if (!editModal) return;
+    setFormError('');
+    setSubmitting(true);
+    try {
+      await apiFetch(`/api/properties/${editModal.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: editModal.title,
+          location: editModal.location,
+          description: editModal.description,
+          price: Number(editModal.price),
+          beds: Number(editModal.beds),
+          baths: Number(editModal.baths),
+          guests: Number(editModal.guests),
+          status: editModal.status,
+        }),
+      });
+      await loadHostData();
+      setSaved(true);
+      setTimeout(() => {
+        setSaved(false);
+        setEditModal(null);
+      }, 1200);
+    } catch (err) {
+      setFormError(err.message || 'Failed to update property.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
-  const totalEarnings = properties.reduce((s, p) => s + p.earnings, 0);
-  const totalBookings = properties.reduce((s, p) => s + p.bookings, 0);
+  const handleDelete = async (id) => {
+    try {
+      await apiFetch(`/api/properties/${id}`, { method: 'DELETE' });
+      await loadHostData();
+      setDeleteConfirm(null);
+    } catch (err) {
+      alert(err.message || 'Failed to delete property.');
+    }
+  };
+
+  const handleBookingDecision = async (bookingId, status) => {
+    try {
+      await apiFetch(`/api/bookings/${bookingId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      await loadHostData();
+    } catch (err) {
+      alert(err.message || 'Could not update booking status.');
+    }
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    setProfileError('');
+    try {
+      const payload = { name: profileForm.name };
+      if (profileForm.newPassword) {
+        payload.currentPassword = profileForm.currentPassword;
+        payload.newPassword = profileForm.newPassword;
+      }
+      const { user: updated } = await apiFetch('/api/profile', {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      setUser(updated);
+      setProfileForm({ name: updated.name, currentPassword: '', newPassword: '' });
+      setEditProfileModal(false);
+    } catch (err) {
+      setProfileError(err.message || 'Failed to update profile.');
+    }
+  };
+
+  const handleSignOut = async () => {
+    await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    router.push('/');
+  };
+
+  const totalEarnings = Number(summary.totalEarnings || 0);
+  const totalBookings = Number(summary.totalBookings || 0);
+  const pendingPayout = Number(summary.pendingPayout || 0);
+  const avgRating = properties.length > 0
+    ? (properties.reduce((s, p) => s + Number(p.rating || 4.8), 0) / properties.length).toFixed(1)
+    : '4.9';
 
   const NavItem = ({ id, icon, label }) => (
     <button className={`sidebar-link ${activeTab === id ? 'active' : ''}`} onClick={() => setActiveTab(id)}>
@@ -69,7 +238,7 @@ export default function HostDashboard() {
         <div style={{ background: 'rgba(212,175,55,0.07)', border: '1px solid rgba(212,175,55,0.2)', borderRadius: 12, padding: '16px', marginBottom: 28 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{ width: 40, height: 40, borderRadius: '50%', background: 'linear-gradient(135deg, #D4AF37, #f5d98a)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#080810', fontSize: 15 }}>
-              {user.name ? user.name[0].toUpperCase() : 'H'}
+              {user.avatar || (user.name ? user.name[0].toUpperCase() : 'H')}
             </div>
             <div>
               <div style={{ color: '#fff', fontWeight: 700, fontSize: 13 }}>{user.name || 'Host User'}</div>
@@ -80,13 +249,13 @@ export default function HostDashboard() {
 
         <nav style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
           <NavItem id="overview" icon="📊" label="Overview" />
-          <NavItem id="properties" icon="🏡" label="My Properties" />
-          <NavItem id="bookings" icon="📅" label="Bookings" />
+          <NavItem id="properties" icon="🏡" label={`My Properties (${properties.length})`} />
+          <NavItem id="bookings" icon="📅" label={`Bookings (${bookings.length})`} />
           <NavItem id="earnings" icon="💰" label="Earnings" />
           <NavItem id="profile" icon="👤" label="Profile" />
         </nav>
 
-        <button onClick={() => { localStorage.removeItem('residex_user'); router.push('/'); }}
+        <button onClick={handleSignOut}
           className="sidebar-link" style={{ marginTop: 16, color: '#ef4444', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: 16 }}>
           <span>🚪</span><span>Sign Out</span>
         </button>
@@ -108,19 +277,19 @@ export default function HostDashboard() {
             <p style={{ color: '#6b7280', fontSize: 14 }}>Manage your properties and grow your hosting business</p>
           </div>
           {activeTab === 'properties' && (
-            <button onClick={() => setShowAddModal(true)} className="btn-gold">+ Add Property</button>
+            <button onClick={() => { setFormError(''); setShowAddModal(true); }} className="btn-gold">+ Add Property</button>
           )}
         </div>
 
         {/* OVERVIEW */}
         {activeTab === 'overview' && (
           <>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 20, marginBottom: 36 }}>
+            <div className="responsive-grid-4" style={{ marginBottom: 36 }}>
               {[
-                { label: 'Total Properties', value: properties.length, icon: '🏡', change: '+1 this month' },
-                { label: 'Total Bookings', value: totalBookings, icon: '📅', change: '+5 this week' },
-                { label: 'Total Earnings', value: `$${totalEarnings.toLocaleString()}`, icon: '💰', change: '+12% vs last month' },
-                { label: 'Avg Rating', value: '4.7★', icon: '⭐', change: 'Excellent score' },
+                { label: 'Total Properties', value: properties.length, icon: '🏡', change: `${properties.filter(p => p.status === 'Active').length} active` },
+                { label: 'Total Bookings', value: totalBookings, icon: '📅', change: `${bookings.filter(b => b.status === 'Pending').length} pending requests` },
+                { label: 'Confirmed Earnings', value: `$${totalEarnings.toLocaleString()}`, icon: '💰', change: 'Synced with SQLite' },
+                { label: 'Avg Rating', value: `${avgRating}★`, icon: '⭐', change: 'Host performance' },
               ].map(s => (
                 <div key={s.label} className="stat-card">
                   <div style={{ fontSize: 28, marginBottom: 10 }}>{s.icon}</div>
@@ -132,7 +301,7 @@ export default function HostDashboard() {
             </div>
 
             <h2 style={{ color: '#fff', fontWeight: 700, fontSize: 18, marginBottom: 20 }}>Your Properties</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 24 }}>
+            <div className="responsive-grid-3">
               {properties.map(p => (
                 <div key={p.id} className="glass-card" style={{ borderRadius: 14, overflow: 'hidden' }}>
                   <div style={{ height: 160, overflow: 'hidden' }}>
@@ -180,20 +349,16 @@ export default function HostDashboard() {
                       <p style={{ color: '#9ca3af', fontSize: 12, marginBottom: 8 }}>📍 {p.location} · 🛏 {p.beds} · 🚿 {p.baths} · 👥 {p.guests}</p>
                       <div style={{ display: 'flex', gap: 20 }}>
                         <span style={{ color: '#D4AF37', fontWeight: 700, fontSize: 14 }}>${p.price}/night</span>
-                        <span style={{ color: '#4ade80', fontSize: 13 }}>💰 Earned: ${p.earnings.toLocaleString()}</span>
+                        <span style={{ color: '#4ade80', fontSize: 13 }}>💰 Earned: ${Number(p.earnings || 0).toLocaleString()}</span>
                         <span style={{ color: '#9ca3af', fontSize: 13 }}>📅 {p.bookings} bookings</span>
                         {p.rating > 0 && <span style={{ color: '#D4AF37', fontSize: 13 }}>★ {p.rating}</span>}
                       </div>
                     </div>
                     <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
-                      <button onClick={() => setEditModal({ ...p })} style={{ background: 'rgba(212,175,55,0.1)', border: '1px solid rgba(212,175,55,0.3)', color: '#D4AF37', borderRadius: 8, padding: '8px 16px', fontSize: 13, cursor: 'pointer', transition: 'all 0.2s' }}
-                        onMouseOver={e => e.currentTarget.style.background = 'rgba(212,175,55,0.2)'}
-                        onMouseOut={e => e.currentTarget.style.background = 'rgba(212,175,55,0.1)'}>
+                      <button onClick={() => { setFormError(''); setEditModal({ ...p }); }} style={{ background: 'rgba(212,175,55,0.1)', border: '1px solid rgba(212,175,55,0.3)', color: '#D4AF37', borderRadius: 8, padding: '8px 16px', fontSize: 13, cursor: 'pointer', transition: 'all 0.2s' }}>
                         ✏️ Edit
                       </button>
-                      <button onClick={() => setDeleteConfirm(p.id)} style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', borderRadius: 8, padding: '8px 16px', fontSize: 13, cursor: 'pointer', transition: 'all 0.2s' }}
-                        onMouseOver={e => e.currentTarget.style.background = 'rgba(239,68,68,0.2)'}
-                        onMouseOut={e => e.currentTarget.style.background = 'rgba(239,68,68,0.1)'}>
+                      <button onClick={() => setDeleteConfirm(p.id)} style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', borderRadius: 8, padding: '8px 16px', fontSize: 13, cursor: 'pointer', transition: 'all 0.2s' }}>
                         🗑️ Delete
                       </button>
                     </div>
@@ -207,41 +372,64 @@ export default function HostDashboard() {
         {/* BOOKINGS */}
         {activeTab === 'bookings' && (
           <div className="glass-card" style={{ overflow: 'hidden' }}>
-            <table className="dark-table">
-              <thead>
-                <tr><th>Guest</th><th>Property</th><th>Dates</th><th>Amount</th><th>Status</th><th>Action</th></tr>
-              </thead>
-              <tbody>
-                {[
-                  { guest: 'Sarah Mitchell', prop: 'Lakeview Luxury Villa', dates: 'Dec 14–20', amount: 4080, status: 'Confirmed' },
-                  { guest: 'James Khoury', prop: 'Desert Oasis Retreat', dates: 'Jan 2–7', amount: 4600, status: 'Pending' },
-                  { guest: 'Amara Osei', prop: 'Cliffside Ocean Bungalow', dates: 'Jan 15–18', amount: 1140, status: 'Confirmed' },
-                ].map((b, i) => (
-                  <tr key={i}>
-                    <td style={{ color: '#fff', fontWeight: 600 }}>{b.guest}</td>
-                    <td>{b.prop}</td>
-                    <td>{b.dates}</td>
-                    <td style={{ color: '#D4AF37', fontWeight: 700 }}>${b.amount.toLocaleString()}</td>
-                    <td><span className={`badge ${b.status === 'Confirmed' ? 'badge-green' : 'badge-gold'}`}>{b.status}</span></td>
-                    <td style={{ display: 'flex', gap: 8 }}>
-                      <button style={{ background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.3)', color: '#4ade80', borderRadius: 6, padding: '4px 12px', fontSize: 12, cursor: 'pointer' }}>Accept</button>
-                      <button style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', borderRadius: 6, padding: '4px 12px', fontSize: 12, cursor: 'pointer' }}>Decline</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {bookings.length === 0 ? (
+              <div style={{ padding: 48, textAlign: 'center', color: '#9ca3af' }}>No booking requests yet.</div>
+            ) : (
+              <table className="dark-table">
+                <thead>
+                  <tr><th>Guest</th><th>Property</th><th>Dates</th><th>Amount</th><th>Status</th><th>Action</th></tr>
+                </thead>
+                <tbody>
+                  {bookings.map(b => (
+                    <tr key={b.id}>
+                      <td>
+                        <div style={{ color: '#fff', fontWeight: 600 }}>{b.guest_name}</div>
+                        <div style={{ color: '#6b7280', fontSize: 11 }}>{b.booking_code}</div>
+                      </td>
+                      <td>{b.property}</td>
+                      <td>{formatDateRange(b.checkin, b.checkout)}</td>
+                      <td style={{ color: '#D4AF37', fontWeight: 700 }}>${Number(b.total_price).toLocaleString()}</td>
+                      <td>
+                        <span className={`badge ${b.status === 'Confirmed' ? 'badge-green' : b.status === 'Pending' ? 'badge-gold' : 'badge-red'}`}>
+                          {b.status}
+                        </span>
+                      </td>
+                      <td>
+                        {b.status === 'Pending' ? (
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button
+                              onClick={() => handleBookingDecision(b.id, 'Confirmed')}
+                              style={{ background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.3)', color: '#4ade80', borderRadius: 6, padding: '4px 12px', fontSize: 12, cursor: 'pointer' }}
+                            >
+                              Accept
+                            </button>
+                            <button
+                              onClick={() => handleBookingDecision(b.id, 'Declined')}
+                              style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', borderRadius: 6, padding: '4px 12px', fontSize: 12, cursor: 'pointer' }}
+                            >
+                              Decline
+                            </button>
+                          </div>
+                        ) : (
+                          <span style={{ color: '#6b7280', fontSize: 12 }}>Processed</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         )}
 
         {/* EARNINGS */}
         {activeTab === 'earnings' && (
           <div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 20, marginBottom: 32 }}>
+            <div className="responsive-grid-3" style={{ marginBottom: 32 }}>
               {[
-                { label: 'Total Earnings', value: `$${totalEarnings.toLocaleString()}`, icon: '💰', color: '#D4AF37' },
-                { label: 'This Month', value: '$3,200', icon: '📈', color: '#4ade80' },
-                { label: 'Pending Payout', value: '$1,840', icon: '⏳', color: '#60a5fa' },
+                { label: 'Total Confirmed Earnings', value: `$${totalEarnings.toLocaleString()}`, icon: '💰', color: '#D4AF37' },
+                { label: 'Net Host Payout (88%)', value: `$${Math.round(totalEarnings * 0.88).toLocaleString()}`, icon: '📈', color: '#4ade80' },
+                { label: 'Pending Requests Value', value: `$${pendingPayout.toLocaleString()}`, icon: '⏳', color: '#60a5fa' },
               ].map(s => (
                 <div key={s.label} className="stat-card" style={{ textAlign: 'center' }}>
                   <div style={{ fontSize: 32, marginBottom: 10 }}>{s.icon}</div>
@@ -255,15 +443,15 @@ export default function HostDashboard() {
               {properties.map(p => (
                 <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
                   <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                    <img src={p.image} style={{ width: 50, height: 40, borderRadius: 8, objectFit: 'cover' }} />
+                    <img src={p.image} alt={p.title} style={{ width: 50, height: 40, borderRadius: 8, objectFit: 'cover' }} />
                     <div>
                       <div style={{ color: '#fff', fontWeight: 600, fontSize: 14 }}>{p.title}</div>
                       <div style={{ color: '#9ca3af', fontSize: 12 }}>{p.bookings} bookings</div>
                     </div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
-                    <div style={{ color: '#D4AF37', fontWeight: 800, fontSize: 18 }}>${p.earnings.toLocaleString()}</div>
-                    <div style={{ color: '#9ca3af', fontSize: 11 }}>Total earned</div>
+                    <div style={{ color: '#D4AF37', fontWeight: 800, fontSize: 18 }}>${Number(p.earnings || 0).toLocaleString()}</div>
+                    <div style={{ color: '#9ca3af', fontSize: 11 }}>Confirmed revenue</div>
                   </div>
                 </div>
               ))}
@@ -277,7 +465,7 @@ export default function HostDashboard() {
             <div className="glass-card" style={{ padding: 32 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 32 }}>
                 <div style={{ width: 80, height: 80, borderRadius: '50%', background: 'linear-gradient(135deg, #D4AF37, #f5d98a)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#080810', fontSize: 28 }}>
-                  {user.name ? user.name[0].toUpperCase() : 'H'}
+                  {user.avatar || (user.name ? user.name[0].toUpperCase() : 'H')}
                 </div>
                 <div>
                   <h2 style={{ color: '#fff', fontWeight: 800, fontSize: 20 }}>{user.name || 'Host User'}</h2>
@@ -286,18 +474,20 @@ export default function HostDashboard() {
                 </div>
               </div>
               {[
-                { label: 'Full Name', val: user.name || 'Host User' },
-                { label: 'Email', val: user.email || 'host@residex.com' },
+                { label: 'Full Name', val: user.name },
+                { label: 'Email', val: user.email },
                 { label: 'Properties Listed', val: properties.length },
                 { label: 'Total Earnings', val: `$${totalEarnings.toLocaleString()}` },
-                { label: 'Member Since', val: 'October 2025' },
+                { label: 'Member Since', val: formatMemberSince(user.created_at) },
               ].map(item => (
                 <div key={item.label} style={{ display: 'flex', justifyContent: 'space-between', padding: '14px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
                   <span style={{ color: '#9ca3af', fontSize: 13 }}>{item.label}</span>
                   <span style={{ color: '#fff', fontSize: 13, fontWeight: 600 }}>{item.val}</span>
                 </div>
               ))}
-              <button className="btn-gold" style={{ marginTop: 24, width: '100%', justifyContent: 'center' }}>Edit Profile</button>
+              <button onClick={() => { setProfileError(''); setEditProfileModal(true); }} className="btn-gold" style={{ marginTop: 24, width: '100%', justifyContent: 'center' }}>
+                Edit Profile
+              </button>
             </div>
           </div>
         )}
@@ -306,16 +496,16 @@ export default function HostDashboard() {
       {/* ADD PROPERTY MODAL */}
       {showAddModal && (
         <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setShowAddModal(false)}>
-          <div className="glass-card" style={{ maxWidth: 540, width: '100%', padding: 36, maxHeight: '90vh', overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 }}>
+          <div className="glass-card" style={{ maxWidth: 560, width: '100%', padding: 36, maxHeight: '90vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
               <h2 style={{ color: '#fff', fontWeight: 800, fontSize: 22 }}>+ Add New Property</h2>
               <button onClick={() => setShowAddModal(false)} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: '#9ca3af', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontSize: 16 }}>✕</button>
             </div>
-            <div style={{ display: 'grid', gap: 16 }}>
+            <div style={{ display: 'grid', gap: 14 }}>
               {[
-                { label: 'Property Title *', key: 'title', type: 'text', placeholder: 'e.g. Sunset Ocean Villa' },
-                { label: 'Location *', key: 'location', type: 'text', placeholder: 'e.g. Maldives, South Atoll' },
-                { label: 'Price per Night ($) *', key: 'price', type: 'number', placeholder: 'e.g. 500' },
+                { label: 'Property Title *', key: 'title', type: 'text', placeholder: 'e.g. Margalla Hills Villa' },
+                { label: 'Location *', key: 'location', type: 'text', placeholder: 'e.g. Islamabad, F-7' },
+                { label: 'Price per Night (USD $) *', key: 'price', type: 'number', placeholder: 'e.g. 200' },
                 { label: 'Bedrooms', key: 'beds', type: 'number', placeholder: '1' },
                 { label: 'Bathrooms', key: 'baths', type: 'number', placeholder: '1' },
                 { label: 'Max Guests', key: 'guests', type: 'number', placeholder: '2' },
@@ -332,10 +522,53 @@ export default function HostDashboard() {
                   {['Villa', 'Penthouse', 'Chalet', 'Estate', 'Bungalow', 'Apartment'].map(t => <option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
+              <div>
+                <label style={{ display: 'block', color: '#9ca3af', fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Description</label>
+                <textarea
+                  rows={3}
+                  className="input-dark"
+                  placeholder="Describe the property, views, neighborhood, and house highlights..."
+                  value={newProp.description}
+                  onChange={e => setNewProp({ ...newProp, description: e.target.value })}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', color: '#9ca3af', fontSize: 12, fontWeight: 600, marginBottom: 8 }}>Amenities</label>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {AMENITY_PRESETS.map(item => {
+                    const active = newProp.amenities.includes(item);
+                    return (
+                      <button
+                        type="button"
+                        key={item}
+                        onClick={() => toggleNewAmenity(item)}
+                        style={{
+                          padding: '5px 10px',
+                          borderRadius: 8,
+                          fontSize: 12,
+                          cursor: 'pointer',
+                          background: active ? 'rgba(212,175,55,0.2)' : 'rgba(255,255,255,0.04)',
+                          color: active ? '#D4AF37' : '#9ca3af',
+                          border: active ? '1px solid #D4AF37' : '1px solid rgba(255,255,255,0.1)',
+                        }}
+                      >
+                        {active ? '✓ ' : '+ '}{item}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-            <div style={{ display: 'flex', gap: 12, marginTop: 28 }}>
+            {formError && (
+              <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '10px 14px', marginTop: 16 }}>
+                <p style={{ color: '#f87171', fontSize: 13 }}>{formError}</p>
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 12, marginTop: 24 }}>
               <button onClick={() => setShowAddModal(false)} className="btn-outline" style={{ flex: 1, justifyContent: 'center' }}>Cancel</button>
-              <button onClick={handleAdd} className="btn-gold" style={{ flex: 1, justifyContent: 'center' }}>Add Property ✓</button>
+              <button onClick={handleAdd} disabled={submitting} className="btn-gold" style={{ flex: 1, justifyContent: 'center' }}>
+                {submitting ? 'Saving...' : 'Add Property ✓'}
+              </button>
             </div>
           </div>
         </div>
@@ -344,7 +577,7 @@ export default function HostDashboard() {
       {/* EDIT MODAL */}
       {editModal && (
         <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setEditModal(null)}>
-          <div className="glass-card" style={{ maxWidth: 480, width: '100%', padding: 36 }}>
+          <div className="glass-card" style={{ maxWidth: 480, width: '100%', padding: 36, maxHeight: '90vh', overflowY: 'auto' }}>
             {saved ? (
               <div style={{ textAlign: 'center', padding: '20px 0' }}>
                 <div style={{ fontSize: 50, marginBottom: 12 }}>✅</div>
@@ -352,11 +585,11 @@ export default function HostDashboard() {
               </div>
             ) : (
               <>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
                   <h2 style={{ color: '#fff', fontWeight: 800, fontSize: 22 }}>✏️ Edit Property</h2>
                   <button onClick={() => setEditModal(null)} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: '#9ca3af', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontSize: 16 }}>✕</button>
                 </div>
-                <div style={{ display: 'grid', gap: 16 }}>
+                <div style={{ display: 'grid', gap: 14 }}>
                   {[
                     { label: 'Property Title', key: 'title', type: 'text' },
                     { label: 'Location', key: 'location', type: 'text' },
@@ -371,15 +604,26 @@ export default function HostDashboard() {
                     </div>
                   ))}
                   <div>
+                    <label style={{ display: 'block', color: '#9ca3af', fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Description</label>
+                    <textarea rows={3} className="input-dark" value={editModal.description || ''} onChange={e => setEditModal({ ...editModal, description: e.target.value })} />
+                  </div>
+                  <div>
                     <label style={{ display: 'block', color: '#9ca3af', fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Status</label>
                     <select className="input-dark" value={editModal.status} onChange={e => setEditModal({ ...editModal, status: e.target.value })}>
                       <option>Active</option><option>Paused</option>
                     </select>
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 12, marginTop: 28 }}>
+                {formError && (
+                  <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '10px 14px', marginTop: 16 }}>
+                    <p style={{ color: '#f87171', fontSize: 13 }}>{formError}</p>
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 12, marginTop: 24 }}>
                   <button onClick={() => setEditModal(null)} className="btn-outline" style={{ flex: 1, justifyContent: 'center' }}>Cancel</button>
-                  <button onClick={handleEdit} className="btn-gold" style={{ flex: 1, justifyContent: 'center' }}>Save Changes ✓</button>
+                  <button onClick={handleEdit} disabled={submitting} className="btn-gold" style={{ flex: 1, justifyContent: 'center' }}>
+                    {submitting ? 'Saving...' : 'Save Changes ✓'}
+                  </button>
                 </div>
               </>
             )}
@@ -398,6 +642,38 @@ export default function HostDashboard() {
               <button onClick={() => setDeleteConfirm(null)} className="btn-outline" style={{ flex: 1, justifyContent: 'center' }}>Keep It</button>
               <button onClick={() => handleDelete(deleteConfirm)} style={{ flex: 1, background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(239,68,68,0.5)', color: '#f87171', borderRadius: 8, padding: '12px', fontWeight: 700, cursor: 'pointer', fontSize: 14 }}>🗑️ Yes, Delete</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT PROFILE MODAL */}
+      {editProfileModal && (
+        <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setEditProfileModal(false)}>
+          <div className="glass-card" style={{ maxWidth: 440, width: '100%', padding: 32 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
+              <h2 style={{ color: '#fff', fontWeight: 800, fontSize: 20 }}>Edit Profile</h2>
+              <button onClick={() => setEditProfileModal(false)} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: '#9ca3af', borderRadius: 8, padding: '6px 12px', cursor: 'pointer' }}>✕</button>
+            </div>
+            <form onSubmit={handleSaveProfile}>
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: 'block', color: '#9ca3af', fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Full Name</label>
+                <input type="text" className="input-dark" value={profileForm.name} onChange={e => setProfileForm({ ...profileForm, name: e.target.value })} required />
+              </div>
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: 'block', color: '#9ca3af', fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Current Password (only to change password)</label>
+                <input type="password" className="input-dark" value={profileForm.currentPassword} onChange={e => setProfileForm({ ...profileForm, currentPassword: e.target.value })} />
+              </div>
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ display: 'block', color: '#9ca3af', fontSize: 12, fontWeight: 600, marginBottom: 6 }}>New Password (optional)</label>
+                <input type="password" className="input-dark" value={profileForm.newPassword} onChange={e => setProfileForm({ ...profileForm, newPassword: e.target.value })} />
+              </div>
+              {profileError && (
+                <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '10px 14px', marginBottom: 16 }}>
+                  <p style={{ color: '#f87171', fontSize: 13 }}>{profileError}</p>
+                </div>
+              )}
+              <button type="submit" className="btn-gold" style={{ width: '100%', justifyContent: 'center' }}>Save Changes ✓</button>
+            </form>
           </div>
         </div>
       )}

@@ -2,12 +2,14 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { apiFetch } from '@/lib/api';
 
 export default function RegisterPage() {
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '', role: '' });
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   const roles = [
     {
@@ -28,13 +30,34 @@ export default function RegisterPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (form.password !== form.confirm) { alert('Passwords do not match!'); return; }
+    setError('');
+    if (form.password.length < 6) {
+      setError('Password must be at least 6 characters long.');
+      return;
+    }
+    if (form.password !== form.confirm) {
+      setError('Passwords do not match.');
+      return;
+    }
+
     setLoading(true);
-    await new Promise(r => setTimeout(r, 1400));
-    const user = { name: form.name, email: form.email, role: form.role };
-    localStorage.setItem('residex_user', JSON.stringify(user));
-    if (form.role === 'guest') router.push('/guest/dashboard');
-    else router.push('/host/dashboard');
+    try {
+      const { user } = await apiFetch('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: form.name,
+          email: form.email,
+          password: form.password,
+          role: form.role,
+        }),
+      });
+
+      if (user.role === 'guest') router.push('/guest/dashboard');
+      else router.push('/host/dashboard');
+    } catch (err) {
+      setError(err.message || 'Could not create account.');
+      setLoading(false);
+    }
   };
 
   return (
@@ -125,7 +148,7 @@ export default function RegisterPage() {
         {/* Step 2: Details Form */}
         {step === 2 && (
           <div>
-            <button onClick={() => setStep(1)} style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: 13, marginBottom: 20 }}>
+            <button onClick={() => { setStep(1); setError(''); }} style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: 13, marginBottom: 20 }}>
               ← Back
             </button>
             <h1 style={{ fontSize: 30, fontWeight: 800, color: '#fff', marginBottom: 6 }}>
@@ -139,7 +162,7 @@ export default function RegisterPage() {
               {[
                 { label: 'Full Name', key: 'name', type: 'text', placeholder: 'Your full name' },
                 { label: 'Email Address', key: 'email', type: 'email', placeholder: 'you@example.com' },
-                { label: 'Password', key: 'password', type: 'password', placeholder: 'Min 8 characters' },
+                { label: 'Password', key: 'password', type: 'password', placeholder: 'Min 6 characters' },
                 { label: 'Confirm Password', key: 'confirm', type: 'password', placeholder: 'Repeat password' },
               ].map(field => (
                 <div key={field.key} style={{ marginBottom: 20 }}>
@@ -155,7 +178,7 @@ export default function RegisterPage() {
                 </div>
               ))}
 
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 28 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 24 }}>
                 <input type="checkbox" id="terms" required style={{ marginTop: 3, accentColor: '#D4AF37' }} />
                 <label htmlFor="terms" style={{ color: '#6b7280', fontSize: 13, lineHeight: 1.5 }}>
                   I agree to ResideX's{' '}
@@ -163,6 +186,12 @@ export default function RegisterPage() {
                   <a href="#" style={{ color: '#D4AF37' }}>Privacy Policy</a>
                 </label>
               </div>
+
+              {error && (
+                <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '12px 16px', marginBottom: 20 }}>
+                  <p style={{ color: '#f87171', fontSize: 13 }}>{error}</p>
+                </div>
+              )}
 
               <button type="submit" className="btn-gold" disabled={loading}
                 style={{ width: '100%', justifyContent: 'center', padding: '14px', fontSize: 15, opacity: loading ? 0.8 : 1 }}>

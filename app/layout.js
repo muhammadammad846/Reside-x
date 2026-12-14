@@ -1,8 +1,9 @@
 import './globals.css';
+import SplashScreen from '@/components/SplashScreen';
 
 export const metadata = {
-  title: 'ResideX — Luxury Villa & Apartment Rentals',
-  description: 'Find and book premium villas, apartments, and luxury properties with ResideX. Your trusted platform for exceptional stays.',
+  title: 'ResideX — Luxury Villa & Apartment Rentals Pakistan',
+  description: 'Find and book verified luxury villas, chalets, and penthouses across Pakistan with ResideX.',
 };
 
 export default function RootLayout({ children }) {
@@ -17,6 +18,7 @@ export default function RootLayout({ children }) {
         />
       </head>
       <body style={{ background: '#080810', minHeight: '100vh' }}>
+        <SplashScreen />
         {children}
       </body>
     </html>
