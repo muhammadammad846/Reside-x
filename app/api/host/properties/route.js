@@ -1,17 +1,8 @@
 import { NextResponse } from 'next/server';
+import { handleError } from '@/lib/http';
 import { queryAll } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
-
-function parseAmenitiesField(raw) {
-  if (Array.isArray(raw)) return raw;
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
+import { parseAmenitiesField } from '@/lib/validation';
 
 export async function GET(request) {
   const { user, errorResponse } = await requireAuth(request, ['host']);
@@ -49,6 +40,6 @@ export async function GET(request) {
       },
     });
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to load host properties.' }, { status: 500 });
+    return handleError(error, 'Failed to load host properties.');
   }
 }

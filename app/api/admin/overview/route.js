@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
+import { handleError } from '@/lib/http';
 import { queryAll, queryOne } from '@/lib/db';
+import { getChartData } from '@/lib/charts';
 import { requireAuth } from '@/lib/auth';
 
 export async function GET(request) {
@@ -13,7 +15,7 @@ export async function GET(request) {
          COUNT(DISTINCT p.id) AS properties,
          COUNT(DISTINCT CASE WHEN b.status != 'Cancelled' AND b.status != 'Declined' THEN b.id END) AS bookings,
          COALESCE(SUM(CASE WHEN b.status = 'Confirmed' THEN b.total_price ELSE 0 END), 0) AS earnings,
-         COALESCE(ROUND(AVG(p.rating), 1), 4.8) AS rating
+         ROUND(AVG(CASE WHEN p.reviews_count > 0 THEN p.rating END), 1) AS rating
        FROM users u
        LEFT JOIN properties p ON u.id = p.host_id
        LEFT JOIN bookings b ON p.id = b.property_id
@@ -53,6 +55,8 @@ export async function GET(request) {
        FROM properties`
     );
 
+    const charts = await getChartData();
+
     const totalProperties = Number(propStats?.totalProperties || 0);
     const activeProperties = Number(propStats?.activeProperties || 0);
     const grossRevenue = Number(bookingStats?.grossRevenue || 0);
@@ -61,6 +65,7 @@ export async function GET(request) {
       hosts,
       guests,
       activities,
+      charts,
       reports: {
         grossRevenue,
         commission: Math.round(grossRevenue * 0.12),
@@ -71,6 +76,6 @@ export async function GET(request) {
       },
     });
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to load admin overview.' }, { status: 500 });
+    return handleError(error, 'Failed to load admin overview.');
   }
 }

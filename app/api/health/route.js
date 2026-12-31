@@ -1,15 +1,14 @@
 import { NextResponse } from 'next/server';
+import { handleError } from '@/lib/http';
 import { queryOne } from '@/lib/db';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const row = await queryOne(`SELECT COUNT(*) AS propertiesCount FROM properties`);
-    return NextResponse.json({
-      ok: true,
-      database: 'sqlite',
-      propertiesCount: row?.propertiesCount || 0,
-    });
+    await queryOne(`SELECT 1 AS ok`);
+    return NextResponse.json({ ok: true });
   } catch (error) {
-    return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    return handleError(error, 'Database unavailable.');
   }
 }

@@ -9,11 +9,13 @@ export default function SplashScreen() {
     try {
       const seen = sessionStorage.getItem('residex_intro_shown');
       if (seen) return;
-      sessionStorage.setItem('residex_intro_shown', '1');
       setVisible(true);
 
       const fadeTimer = setTimeout(() => setFading(true), 950);
-      const hideTimer = setTimeout(() => setVisible(false), 1450);
+      const hideTimer = setTimeout(() => {
+        sessionStorage.setItem('residex_intro_shown', '1');
+        setVisible(false);
+      }, 1450);
       return () => {
         clearTimeout(fadeTimer);
         clearTimeout(hideTimer);

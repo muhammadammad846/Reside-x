@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
+import { ApiError, handleError } from '@/lib/http';
+import { todayString } from '@/lib/config';
 import { z } from 'zod';
-import { queryAll, queryOne, runQuery, logActivity } from '@/lib/db';
+import { queryAll, transaction, logActivity } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
 
 const createReviewSchema = z.object({
   propertyId: z.coerce.number().int().positive(),
   rating: z.coerce.number().int().min(1).max(5),
-  comment: z.string().trim().min(5, 'Please write at least 5 characters for your review.'),
+  comment: z.string().trim().min(5, 'Please write at least 5 characters for your review.').max(2000),
 });
 
 export async function GET(request) {
@@ -27,8 +29,8 @@ export async function GET(request) {
     );
 
     return NextResponse.json({ reviews });
-  } catch {
-    return NextResponse.json({ error: 'Failed to load reviews.' }, { status: 500 });
+  } catch (error) {
+    return handleError(error, 'Failed to load reviews.');
   }
 }
 
@@ -44,33 +46,33 @@ export async function POST(request) {
     }
 
     const { propertyId, rating, comment } = parsed.data;
-    const property = await queryOne(`SELECT id, title FROM properties WHERE id = ?`, [propertyId]);
-    if (!property) {
-      return NextResponse.json({ error: 'Property not found.' }, { status: 404 });
-    }
+    const result = await transaction(({ one, run }) => {
+      const property = one(`SELECT id, title FROM properties WHERE id = ?`, [propertyId]);
+      if (!property) throw new ApiError(404, 'Property not found.');
 
-    await runQuery(
-      `INSERT INTO reviews (property_id, guest_id, rating, comment) VALUES (?, ?, ?, ?)`,
-      [propertyId, user.id, rating, comment]
-    );
+      const stay = one(
+        `SELECT id FROM bookings WHERE property_id = ? AND guest_id = ? AND status = 'Confirmed' AND checkin <= ?`,
+        [propertyId, user.id, todayString()]
+      );
+      if (!stay) throw new ApiError(403, 'You can review a property once your confirmed stay has started.');
+      if (one(`SELECT id FROM reviews WHERE property_id = ? AND guest_id = ?`, [propertyId, user.id])) {
+        throw new ApiError(409, 'You have already reviewed this property.');
+      }
 
-    const stats = await queryOne(
-      `SELECT ROUND(AVG(rating), 1) AS avg_rating, COUNT(*) AS total FROM reviews WHERE property_id = ?`,
-      [propertyId]
-    );
+      run(`INSERT INTO reviews (property_id, guest_id, rating, comment) VALUES (?, ?, ?, ?)`, [
+        propertyId, user.id, rating, comment,
+      ]);
+      const stats = one(
+        `SELECT ROUND(AVG(rating), 1) AS average, COUNT(*) AS total FROM reviews WHERE property_id = ?`,
+        [propertyId]
+      );
+      run(`UPDATE properties SET rating = ?, reviews_count = ? WHERE id = ?`, [stats.average, stats.total, propertyId]);
+      return { title: property.title, ...stats };
+    });
 
-    await runQuery(
-      `UPDATE properties SET rating = ?, reviews_count = ? WHERE id = ?`,
-      [stats?.avg_rating || rating, stats?.total || 1, propertyId]
-    );
-
-    await logActivity('⭐', `${user.name} left a ${rating}-star review on "${property.title}"`, 'review');
-
-    return NextResponse.json(
-      { ok: true, rating: stats?.avg_rating || rating, reviews: stats?.total || 1 },
-      { status: 201 }
-    );
-  } catch {
-    return NextResponse.json({ error: 'Failed to submit review.' }, { status: 500 });
+    await logActivity('⭐', `${user.name} left a ${rating}-star review on "${result.title}"`, 'review');
+    return NextResponse.json({ ok: true, rating: result.average, reviews: result.total }, { status: 201 });
+  } catch (error) {
+    return handleError(error, 'Failed to submit review.');
   }
 }

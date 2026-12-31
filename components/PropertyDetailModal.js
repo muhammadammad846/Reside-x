@@ -1,10 +1,11 @@
 'use client';
 import { useState, useEffect } from 'react';
-import { apiFetch, formatPrice, parseAmenities } from '@/lib/api';
+import Link from 'next/link';
+import InfoButton from '@/components/InfoButton';
+import { apiFetch, formatPrice, formatRating, parseAmenities } from '@/lib/api';
 
-export default function PropertyDetailModal({ property, currency = 'USD', onClose, onBook }) {
+export default function PropertyDetailModal({ property, currency = 'USD', onClose, href }) {
   const [reviews, setReviews] = useState([]);
-  const [bookedDates, setBookedDates] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -15,7 +16,6 @@ export default function PropertyDetailModal({ property, currency = 'USD', onClos
       .then((data) => {
         if (!active) return;
         setReviews(data.reviews || []);
-        setBookedDates(data.bookedDates || []);
       })
       .catch(() => {
         if (!active) return;
@@ -53,6 +53,7 @@ export default function PropertyDetailModal({ property, currency = 'USD', onClos
           <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(to top, rgba(8,8,16,0.92), transparent 55%)' }} />
           <button
             onClick={onClose}
+            aria-label="Close"
             style={{
               position: 'absolute',
               top: 16,
@@ -72,7 +73,6 @@ export default function PropertyDetailModal({ property, currency = 'USD', onClos
             <div>
               <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
                 <span className="badge badge-gold">{property.tag || property.type}</span>
-                <span className="badge badge-green">🛡️ Verified Host</span>
               </div>
               <h2 style={{ fontFamily: 'Playfair Display, serif', fontSize: 28, fontWeight: 700, color: '#fff' }}>
                 {property.title}
@@ -85,7 +85,7 @@ export default function PropertyDetailModal({ property, currency = 'USD', onClos
                 <span style={{ color: '#9ca3af', fontSize: 12, fontWeight: 500 }}> / night</span>
               </div>
               <div style={{ color: '#fbbf24', fontSize: 12, marginTop: 2 }}>
-                ★ {property.rating} · {property.reviews ?? reviews.length} reviews
+                {formatRating(property.rating, property.reviews ?? reviews.length)} · {property.reviews ?? reviews.length} reviews
               </div>
             </div>
           </div>
@@ -104,7 +104,7 @@ export default function PropertyDetailModal({ property, currency = 'USD', onClos
           {/* Description */}
           <div style={{ marginBottom: 22 }}>
             <h3 style={{ color: '#D4AF37', fontSize: 13, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 8 }}>
-              About This Property
+              About This Property<InfoButton topic="detailAbout" />
             </h3>
             <p style={{ color: '#d1d5db', fontSize: 14, lineHeight: 1.7 }}>
               {property.description || `Experience a luxury ${property.type?.toLowerCase()} stay in ${property.location}.`}
@@ -115,7 +115,7 @@ export default function PropertyDetailModal({ property, currency = 'USD', onClos
           {amenities.length > 0 && (
             <div style={{ marginBottom: 22 }}>
               <h3 style={{ color: '#D4AF37', fontSize: 13, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 10 }}>
-                What This Place Offers
+                What This Place Offers<InfoButton topic="detailAmenities" />
               </h3>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {amenities.map((a) => (
@@ -137,20 +137,10 @@ export default function PropertyDetailModal({ property, currency = 'USD', onClos
             </div>
           )}
 
-          {/* Booked Dates Notice */}
-          {bookedDates.length > 0 && (
-            <div style={{ marginBottom: 22, background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.25)', borderRadius: 10, padding: '12px 14px' }}>
-              <div style={{ color: '#93c5fd', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>📅 Upcoming Reserved Dates</div>
-              <div style={{ color: '#d1d5db', fontSize: 12 }}>
-                {bookedDates.map((d) => `${d.checkin} to ${d.checkout}`).join('  ·  ')}
-              </div>
-            </div>
-          )}
-
           {/* Guest Reviews */}
           <div style={{ marginBottom: 24 }}>
             <h3 style={{ color: '#D4AF37', fontSize: 13, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 12 }}>
-              Guest Reviews ({reviews.length})
+              Guest Reviews ({reviews.length})<InfoButton topic="detailReviews" />
             </h3>
             {loading ? (
               <p style={{ color: '#9ca3af', fontSize: 13 }}>Loading reviews...</p>
@@ -181,14 +171,9 @@ export default function PropertyDetailModal({ property, currency = 'USD', onClos
             <button onClick={onClose} className="btn-outline" style={{ flex: 1, justifyContent: 'center' }}>
               Close
             </button>
-            <button
-              onClick={() => onBook(property)}
-              disabled={property.available === false}
-              className="btn-gold"
-              style={{ flex: 2, justifyContent: 'center', opacity: property.available === false ? 0.5 : 1 }}
-            >
-              {property.available === false ? 'Currently Paused' : 'Reserve This Property →'}
-            </button>
+            <Link href={href || `/properties/${property.id}`} className="btn-gold" style={{ flex: 2, justifyContent: 'center', textDecoration: 'none' }}>
+              {property.available === false ? 'Open Full Page →' : 'See Dates & Book →'}
+            </Link>
           </div>
         </div>
       </div>

@@ -2,7 +2,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { apiFetch, formatDateRange, formatMemberSince } from '@/lib/api';
+import HostCalendarModal from '@/components/HostCalendarModal';
+import HostPhotosModal from '@/components/HostPhotosModal';
+import InfoButton from '@/components/InfoButton';
+import NavTab from '@/components/NavTab';
+import { apiFetch, averageRating, formatDateRange, formatMemberSince } from '@/lib/api';
 
 const AMENITY_PRESETS = [
   'High-Speed Wi-Fi',
@@ -15,6 +19,8 @@ const AMENITY_PRESETS = [
   'Private Lawn',
 ];
 
+const TAB_INFO = { overview: 'hostOverview', properties: 'hostProperties', bookings: 'hostBookings', earnings: 'hostEarnings', profile: 'hostProfile' };
+
 export default function HostDashboard() {
   const router = useRouter();
   const [user, setUser] = useState(null);
@@ -25,6 +31,8 @@ export default function HostDashboard() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editModal, setEditModal] = useState(null);
   const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const [calendarFor, setCalendarFor] = useState(null);
+  const [photosFor, setPhotosFor] = useState(null);
   const [newProp, setNewProp] = useState({
     title: '',
     location: '',
@@ -93,7 +101,7 @@ export default function HostDashboard() {
 
     setSubmitting(true);
     try {
-      await apiFetch('/api/properties', {
+      const { property: created } = await apiFetch('/api/properties', {
         method: 'POST',
         body: JSON.stringify({
           title: newProp.title,
@@ -122,6 +130,8 @@ export default function HostDashboard() {
         image: '',
       });
       setShowAddModal(false);
+      setActiveTab('properties');
+      setPhotosFor(created);
     } catch (err) {
       setFormError(err.message || 'Failed to add property.');
     } finally {
@@ -211,23 +221,15 @@ export default function HostDashboard() {
   const totalEarnings = Number(summary.totalEarnings || 0);
   const totalBookings = Number(summary.totalBookings || 0);
   const pendingPayout = Number(summary.pendingPayout || 0);
-  const avgRating = properties.length > 0
-    ? (properties.reduce((s, p) => s + Number(p.rating || 4.8), 0) / properties.length).toFixed(1)
-    : '4.9';
-
-  const NavItem = ({ id, icon, label }) => (
-    <button className={`sidebar-link ${activeTab === id ? 'active' : ''}`} onClick={() => setActiveTab(id)}>
-      <span style={{ fontSize: 18 }}>{icon}</span><span>{label}</span>
-    </button>
-  );
+  const avgRating = averageRating(properties);
 
   if (!user) return <div style={{ minHeight: '100vh', background: '#080810', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><div style={{ color: '#D4AF37' }}>Loading...</div></div>;
 
   return (
-    <div style={{ minHeight: '100vh', background: '#080810', display: 'flex', fontFamily: 'Inter, sans-serif' }}>
+    <div className="dash-root" style={{ minHeight: '100vh', background: '#080810', display: 'flex', fontFamily: 'Inter, sans-serif' }}>
 
       {/* SIDEBAR */}
-      <aside style={{ width: 240, background: '#0f0f1c', borderRight: '1px solid rgba(212,175,55,0.1)', display: 'flex', flexDirection: 'column', padding: '24px 16px', position: 'fixed', top: 0, left: 0, bottom: 0 }}>
+      <aside className="dash-sidebar" style={{ width: 240, background: '#0f0f1c', borderRight: '1px solid rgba(212,175,55,0.1)', display: 'flex', flexDirection: 'column', padding: '24px 16px', position: 'fixed', top: 0, left: 0, bottom: 0 }}>
         <Link href="/" style={{ textDecoration: 'none' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 32, padding: '0 8px' }}>
             <div style={{ width: 34, height: 34, background: 'linear-gradient(135deg, #D4AF37, #f5d98a)', borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, color: '#080810', fontSize: 16 }}>R</div>
@@ -248,11 +250,11 @@ export default function HostDashboard() {
         </div>
 
         <nav style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <NavItem id="overview" icon="📊" label="Overview" />
-          <NavItem id="properties" icon="🏡" label={`My Properties (${properties.length})`} />
-          <NavItem id="bookings" icon="📅" label={`Bookings (${bookings.length})`} />
-          <NavItem id="earnings" icon="💰" label="Earnings" />
-          <NavItem id="profile" icon="👤" label="Profile" />
+          <NavTab icon="📊" label="Overview" topic="hostOverview" active={activeTab === 'overview'} onSelect={() => setActiveTab('overview')} />
+          <NavTab icon="🏡" label={`My Properties (${properties.length})`} topic="hostProperties" active={activeTab === 'properties'} onSelect={() => setActiveTab('properties')} />
+          <NavTab icon="📅" label={`Bookings (${bookings.length})`} topic="hostBookings" active={activeTab === 'bookings'} onSelect={() => setActiveTab('bookings')} />
+          <NavTab icon="💰" label="Earnings" topic="hostEarnings" active={activeTab === 'earnings'} onSelect={() => setActiveTab('earnings')} />
+          <NavTab icon="👤" label="Profile" topic="hostProfile" active={activeTab === 'profile'} onSelect={() => setActiveTab('profile')} />
         </nav>
 
         <button onClick={handleSignOut}
@@ -262,7 +264,7 @@ export default function HostDashboard() {
       </aside>
 
       {/* MAIN */}
-      <main style={{ marginLeft: 240, flex: 1, padding: '32px 40px' }}>
+      <main className="dash-main" style={{ marginLeft: 240, flex: 1, padding: '32px 40px' }}>
 
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 36 }}>
@@ -273,6 +275,7 @@ export default function HostDashboard() {
               {activeTab === 'bookings' && '📅 Booking Requests'}
               {activeTab === 'earnings' && '💰 Earnings'}
               {activeTab === 'profile' && '👤 My Profile'}
+              <InfoButton topic={TAB_INFO[activeTab]} />
             </h1>
             <p style={{ color: '#6b7280', fontSize: 14 }}>Manage your properties and grow your hosting business</p>
           </div>
@@ -286,21 +289,21 @@ export default function HostDashboard() {
           <>
             <div className="responsive-grid-4" style={{ marginBottom: 36 }}>
               {[
-                { label: 'Total Properties', value: properties.length, icon: '🏡', change: `${properties.filter(p => p.status === 'Active').length} active` },
-                { label: 'Total Bookings', value: totalBookings, icon: '📅', change: `${bookings.filter(b => b.status === 'Pending').length} pending requests` },
-                { label: 'Confirmed Earnings', value: `$${totalEarnings.toLocaleString()}`, icon: '💰', change: 'Synced with SQLite' },
-                { label: 'Avg Rating', value: `${avgRating}★`, icon: '⭐', change: 'Host performance' },
+                { label: 'Total Properties', value: properties.length, icon: '🏡', change: `${properties.filter(p => p.status === 'Active').length} active`, topic: 'hostTotalProperties' },
+                { label: 'Total Bookings', value: totalBookings, icon: '📅', change: `${bookings.filter(b => b.status === 'Pending').length} pending requests`, topic: 'hostTotalBookings' },
+                { label: 'Confirmed Earnings', value: `$${totalEarnings.toLocaleString()}`, icon: '💰', change: 'Before commission', topic: 'hostConfirmedEarnings' },
+                { label: 'Avg Rating', value: avgRating ? `${avgRating}★` : '—', icon: '⭐', change: avgRating ? 'From guest reviews' : 'No reviews yet', topic: 'hostRating' },
               ].map(s => (
                 <div key={s.label} className="stat-card">
                   <div style={{ fontSize: 28, marginBottom: 10 }}>{s.icon}</div>
                   <div style={{ fontSize: 28, fontWeight: 800, color: '#D4AF37', marginBottom: 4 }}>{s.value}</div>
-                  <div style={{ color: '#9ca3af', fontSize: 13, marginBottom: 4 }}>{s.label}</div>
+                  <div style={{ color: '#9ca3af', fontSize: 13, marginBottom: 4 }}>{s.label}<InfoButton topic={s.topic} /></div>
                   <div style={{ color: '#4ade80', fontSize: 11, fontWeight: 600 }}>{s.change}</div>
                 </div>
               ))}
             </div>
 
-            <h2 style={{ color: '#fff', fontWeight: 700, fontSize: 18, marginBottom: 20 }}>Your Properties</h2>
+            <h2 style={{ color: '#fff', fontWeight: 700, fontSize: 18, marginBottom: 20 }}>Your Properties<InfoButton topic="hostYourProperties" /></h2>
             <div className="responsive-grid-3">
               {properties.map(p => (
                 <div key={p.id} className="glass-card" style={{ borderRadius: 14, overflow: 'hidden' }}>
@@ -309,7 +312,7 @@ export default function HostDashboard() {
                   </div>
                   <div style={{ padding: '16px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                      <h3 style={{ color: '#fff', fontWeight: 700, fontSize: 14, marginBottom: 4 }}>{p.title}</h3>
+                      <h3 style={{ color: '#fff', fontWeight: 700, fontSize: 14, marginBottom: 4 }}>{p.title}<InfoButton topic="hostPropertyCard" title={p.title} /></h3>
                       <span className={`badge ${p.status === 'Active' ? 'badge-green' : 'badge-gold'}`} style={{ fontSize: 10 }}>{p.status}</span>
                     </div>
                     <p style={{ color: '#9ca3af', fontSize: 12, marginBottom: 12 }}>📍 {p.location}</p>
@@ -337,24 +340,30 @@ export default function HostDashboard() {
             ) : (
               <div style={{ display: 'grid', gap: 20 }}>
                 {properties.map(p => (
-                  <div key={p.id} className="glass-card" style={{ padding: '20px', display: 'flex', gap: 20, alignItems: 'center', borderRadius: 14 }}>
+                  <div key={p.id} className="glass-card host-row" style={{ padding: '20px', display: 'flex', gap: 20, alignItems: 'center', borderRadius: 14 }}>
                     <div style={{ width: 110, height: 80, borderRadius: 10, overflow: 'hidden', flexShrink: 0 }}>
                       <img src={p.image} alt={p.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                     </div>
                     <div style={{ flex: 1 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-                        <h3 style={{ color: '#fff', fontWeight: 700, fontSize: 15 }}>{p.title}</h3>
+                        <h3 style={{ color: '#fff', fontWeight: 700, fontSize: 15 }}>{p.title}<InfoButton topic="hostPropertyCard" title={p.title} /></h3>
                         <span className={`badge ${p.status === 'Active' ? 'badge-green' : 'badge-gold'}`} style={{ fontSize: 10 }}>{p.status}</span>
                       </div>
                       <p style={{ color: '#9ca3af', fontSize: 12, marginBottom: 8 }}>📍 {p.location} · 🛏 {p.beds} · 🚿 {p.baths} · 👥 {p.guests}</p>
-                      <div style={{ display: 'flex', gap: 20 }}>
+                      <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
                         <span style={{ color: '#D4AF37', fontWeight: 700, fontSize: 14 }}>${p.price}/night</span>
                         <span style={{ color: '#4ade80', fontSize: 13 }}>💰 Earned: ${Number(p.earnings || 0).toLocaleString()}</span>
                         <span style={{ color: '#9ca3af', fontSize: 13 }}>📅 {p.bookings} bookings</span>
-                        {p.rating > 0 && <span style={{ color: '#D4AF37', fontSize: 13 }}>★ {p.rating}</span>}
+                        {p.reviews_count > 0 && <span style={{ color: '#D4AF37', fontSize: 13 }}>★ {p.rating}</span>}
                       </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                      <button onClick={() => setPhotosFor(p)} style={{ background: 'rgba(167,139,250,0.1)', border: '1px solid rgba(167,139,250,0.3)', color: '#a78bfa', borderRadius: 8, padding: '8px 16px', fontSize: 13, cursor: 'pointer' }}>
+                        🖼️ Photos
+                      </button>
+                      <button onClick={() => setCalendarFor(p)} style={{ background: 'rgba(96,165,250,0.1)', border: '1px solid rgba(96,165,250,0.3)', color: '#60a5fa', borderRadius: 8, padding: '8px 16px', fontSize: 13, cursor: 'pointer' }}>
+                        📅 Calendar
+                      </button>
                       <button onClick={() => { setFormError(''); setEditModal({ ...p }); }} style={{ background: 'rgba(212,175,55,0.1)', border: '1px solid rgba(212,175,55,0.3)', color: '#D4AF37', borderRadius: 8, padding: '8px 16px', fontSize: 13, cursor: 'pointer', transition: 'all 0.2s' }}>
                         ✏️ Edit
                       </button>
@@ -371,13 +380,13 @@ export default function HostDashboard() {
 
         {/* BOOKINGS */}
         {activeTab === 'bookings' && (
-          <div className="glass-card" style={{ overflow: 'hidden' }}>
+          <div className="glass-card table-card">
             {bookings.length === 0 ? (
               <div style={{ padding: 48, textAlign: 'center', color: '#9ca3af' }}>No booking requests yet.</div>
             ) : (
               <table className="dark-table">
                 <thead>
-                  <tr><th>Guest</th><th>Property</th><th>Dates</th><th>Amount</th><th>Status</th><th>Action</th></tr>
+                  <tr><th>Guest</th><th>Property</th><th>Dates</th><th>Amount</th><th>Status<InfoButton topic="bookingStatus" /></th><th>Action</th></tr>
                 </thead>
                 <tbody>
                   {bookings.map(b => (
@@ -427,19 +436,19 @@ export default function HostDashboard() {
           <div>
             <div className="responsive-grid-3" style={{ marginBottom: 32 }}>
               {[
-                { label: 'Total Confirmed Earnings', value: `$${totalEarnings.toLocaleString()}`, icon: '💰', color: '#D4AF37' },
-                { label: 'Net Host Payout (88%)', value: `$${Math.round(totalEarnings * 0.88).toLocaleString()}`, icon: '📈', color: '#4ade80' },
-                { label: 'Pending Requests Value', value: `$${pendingPayout.toLocaleString()}`, icon: '⏳', color: '#60a5fa' },
+                { label: 'Total Confirmed Earnings', value: `$${totalEarnings.toLocaleString()}`, icon: '💰', color: '#D4AF37', topic: 'hostGross' },
+                { label: 'Net Host Payout (88%)', value: `$${Math.round(totalEarnings * 0.88).toLocaleString()}`, icon: '📈', color: '#4ade80', topic: 'hostNet' },
+                { label: 'Pending Requests Value', value: `$${pendingPayout.toLocaleString()}`, icon: '⏳', color: '#60a5fa', topic: 'hostPending' },
               ].map(s => (
                 <div key={s.label} className="stat-card" style={{ textAlign: 'center' }}>
                   <div style={{ fontSize: 32, marginBottom: 10 }}>{s.icon}</div>
                   <div style={{ fontSize: 32, fontWeight: 800, color: s.color, marginBottom: 4 }}>{s.value}</div>
-                  <div style={{ color: '#9ca3af', fontSize: 14 }}>{s.label}</div>
+                  <div style={{ color: '#9ca3af', fontSize: 14 }}>{s.label}<InfoButton topic={s.topic} /></div>
                 </div>
               ))}
             </div>
             <div className="glass-card" style={{ padding: 24 }}>
-              <h3 style={{ color: '#fff', fontWeight: 700, marginBottom: 20 }}>Earnings by Property</h3>
+              <h3 style={{ color: '#fff', fontWeight: 700, marginBottom: 20 }}>Earnings by Property<InfoButton topic="hostByProperty" /></h3>
               {properties.map(p => (
                 <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
                   <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
@@ -468,7 +477,7 @@ export default function HostDashboard() {
                   {user.avatar || (user.name ? user.name[0].toUpperCase() : 'H')}
                 </div>
                 <div>
-                  <h2 style={{ color: '#fff', fontWeight: 800, fontSize: 20 }}>{user.name || 'Host User'}</h2>
+                  <h2 style={{ color: '#fff', fontWeight: 800, fontSize: 20 }}>{user.name || 'Host User'}<InfoButton topic="hostProfile" /></h2>
                   <p style={{ color: '#9ca3af', fontSize: 13 }}>{user.email}</p>
                   <span className="badge badge-gold" style={{ marginTop: 4 }}>🏡 Host</span>
                 </div>
@@ -493,13 +502,16 @@ export default function HostDashboard() {
         )}
       </main>
 
+      {photosFor && <HostPhotosModal property={photosFor} onClose={() => setPhotosFor(null)} onChange={loadHostData} />}
+      {calendarFor && <HostCalendarModal property={calendarFor} onClose={() => setCalendarFor(null)} />}
+
       {/* ADD PROPERTY MODAL */}
       {showAddModal && (
         <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setShowAddModal(false)}>
           <div className="glass-card" style={{ maxWidth: 560, width: '100%', padding: 36, maxHeight: '90vh', overflowY: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-              <h2 style={{ color: '#fff', fontWeight: 800, fontSize: 22 }}>+ Add New Property</h2>
-              <button onClick={() => setShowAddModal(false)} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: '#9ca3af', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontSize: 16 }}>✕</button>
+              <h2 style={{ color: '#fff', fontWeight: 800, fontSize: 22 }}>+ Add New Property<InfoButton topic="hostAdd" /></h2>
+              <button onClick={() => setShowAddModal(false)} aria-label="Close" style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: '#9ca3af', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontSize: 16 }}>✕</button>
             </div>
             <div style={{ display: 'grid', gap: 14 }}>
               {[
@@ -586,8 +598,8 @@ export default function HostDashboard() {
             ) : (
               <>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-                  <h2 style={{ color: '#fff', fontWeight: 800, fontSize: 22 }}>✏️ Edit Property</h2>
-                  <button onClick={() => setEditModal(null)} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: '#9ca3af', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontSize: 16 }}>✕</button>
+                  <h2 style={{ color: '#fff', fontWeight: 800, fontSize: 22 }}>✏️ Edit Property<InfoButton topic="hostEdit" /></h2>
+                  <button onClick={() => setEditModal(null)} aria-label="Close" style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: '#9ca3af', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontSize: 16 }}>✕</button>
                 </div>
                 <div style={{ display: 'grid', gap: 14 }}>
                   {[
@@ -651,8 +663,8 @@ export default function HostDashboard() {
         <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setEditProfileModal(false)}>
           <div className="glass-card" style={{ maxWidth: 440, width: '100%', padding: 32 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-              <h2 style={{ color: '#fff', fontWeight: 800, fontSize: 20 }}>Edit Profile</h2>
-              <button onClick={() => setEditProfileModal(false)} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: '#9ca3af', borderRadius: 8, padding: '6px 12px', cursor: 'pointer' }}>✕</button>
+              <h2 style={{ color: '#fff', fontWeight: 800, fontSize: 20 }}>Edit Profile<InfoButton topic="editProfile" /></h2>
+              <button onClick={() => setEditProfileModal(false)} aria-label="Close" style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: '#9ca3af', borderRadius: 8, padding: '6px 12px', cursor: 'pointer' }}>✕</button>
             </div>
             <form onSubmit={handleSaveProfile}>
               <div style={{ marginBottom: 16 }}>

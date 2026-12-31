@@ -1,22 +1,13 @@
 import { NextResponse } from 'next/server';
+import { handleError } from '@/lib/http';
 import { z } from 'zod';
 import { queryAll, queryOne, runQuery } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
+import { parseAmenitiesField } from '@/lib/validation';
 
 const toggleSchema = z.object({
   propertyId: z.coerce.number().int().positive(),
 });
-
-function parseAmenitiesField(raw) {
-  if (Array.isArray(raw)) return raw;
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
 
 export async function GET(request) {
   const { user, errorResponse } = await requireAuth(request, ['guest']);
@@ -68,6 +59,9 @@ export async function POST(request) {
       await runQuery(`DELETE FROM favorites WHERE id = ?`, [existing.id]);
       saved = false;
     } else {
+      if (!(await queryOne(`SELECT id FROM properties WHERE id = ?`, [propertyId]))) {
+        return NextResponse.json({ error: 'Property not found.' }, { status: 404 });
+      }
       await runQuery(`INSERT INTO favorites (user_id, property_id) VALUES (?, ?)`, [user.id, propertyId]);
       saved = true;
     }
@@ -78,6 +72,6 @@ export async function POST(request) {
       favoriteIds: rows.map((r) => r.property_id),
     });
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to update saved properties.' }, { status: 500 });
+    return handleError(error, 'Failed to update saved properties.');
   }
 }

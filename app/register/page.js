@@ -2,7 +2,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { apiFetch } from '@/lib/api';
+import InfoButton from '@/components/InfoButton';
+import { afterSignIn, apiFetch } from '@/lib/api';
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -14,16 +15,18 @@ export default function RegisterPage() {
   const roles = [
     {
       key: 'guest',
+      topic: 'roleGuest',
       icon: '🏖️',
       title: 'Guest',
-      desc: 'Browse and book premium villas, apartments & retreats worldwide.',
-      perks: ['Search thousands of properties', 'Instant booking', 'Guest support 24/7'],
+      desc: 'Browse and book premium villas, apartments & retreats across Pakistan.',
+      perks: ['Search by city, dates and price', 'Send booking requests online', 'Review the places you stay'],
     },
     {
       key: 'host',
+      topic: 'roleHost',
       icon: '🏡',
       title: 'Host',
-      desc: 'List your property and earn income from verified, quality guests.',
+      desc: 'List your property and earn income from your bookings.',
       perks: ['Easy property listing', 'Manage bookings', 'Earn on your terms'],
     },
   ];
@@ -31,8 +34,8 @@ export default function RegisterPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (form.password.length < 6) {
-      setError('Password must be at least 6 characters long.');
+    if (form.password.length < 8) {
+      setError('Password must be at least 8 characters long.');
       return;
     }
     if (form.password !== form.confirm) {
@@ -52,8 +55,7 @@ export default function RegisterPage() {
         }),
       });
 
-      if (user.role === 'guest') router.push('/guest/dashboard');
-      else router.push('/host/dashboard');
+      router.push(afterSignIn(user));
     } catch (err) {
       setError(err.message || 'Could not create account.');
       setLoading(false);
@@ -61,10 +63,10 @@ export default function RegisterPage() {
   };
 
   return (
-    <div style={{ minHeight: '100vh', background: '#080810', fontFamily: 'Inter, sans-serif', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+    <div className="register-root" style={{ minHeight: '100vh', background: '#080810', fontFamily: 'Inter, sans-serif', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
 
       {/* Back to home */}
-      <div style={{ position: 'fixed', top: 24, left: 32 }}>
+      <div className="register-brand" style={{ position: 'fixed', top: 24, left: 32 }}>
         <Link href="/" style={{ display: 'flex', alignItems: 'center', gap: 10, textDecoration: 'none' }}>
           <div style={{ width: 36, height: 36, background: 'linear-gradient(135deg, #D4AF37, #f5d98a)', borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, color: '#080810', fontSize: 16 }}>R</div>
           <span style={{ fontFamily: 'Playfair Display, serif', fontSize: 20, fontWeight: 700, color: '#fff' }}>ResideX</span>
@@ -97,7 +99,7 @@ export default function RegisterPage() {
         {step === 1 && (
           <div>
             <h1 style={{ textAlign: 'center', fontSize: 32, fontWeight: 800, color: '#fff', marginBottom: 8 }}>
-              Join <span className="gold-text">ResideX</span>
+              Join <span className="gold-text">ResideX</span><InfoButton topic="registerRole" />
             </h1>
             <p style={{ textAlign: 'center', color: '#6b7280', fontSize: 14, marginBottom: 40 }}>
               I want to join as a...
@@ -107,6 +109,15 @@ export default function RegisterPage() {
                 <div
                   key={role.key}
                   onClick={() => setForm({ ...form, role: role.key })}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={form.role === role.key}
+                  onKeyDown={e => {
+                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      setForm({ ...form, role: role.key });
+                    }
+                  }}
                   className="glass-card"
                   style={{
                     padding: '28px 28px', cursor: 'pointer', transition: 'all 0.3s',
@@ -118,7 +129,7 @@ export default function RegisterPage() {
                     <div style={{ fontSize: 36, lineHeight: 1 }}>{role.icon}</div>
                     <div style={{ flex: 1 }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <h3 style={{ color: '#fff', fontWeight: 800, fontSize: 18, marginBottom: 6 }}>{role.title}</h3>
+                        <h3 style={{ color: '#fff', fontWeight: 800, fontSize: 18, marginBottom: 6 }}>{role.title}<InfoButton topic={role.topic} /></h3>
                         {form.role === role.key && (
                           <div style={{ width: 22, height: 22, background: '#D4AF37', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12 }}>✓</div>
                         )}
@@ -152,7 +163,7 @@ export default function RegisterPage() {
               ← Back
             </button>
             <h1 style={{ fontSize: 30, fontWeight: 800, color: '#fff', marginBottom: 6 }}>
-              Create Account
+              Create Account<InfoButton topic="registerDetails" />
             </h1>
             <p style={{ color: '#6b7280', fontSize: 14, marginBottom: 32 }}>
               Registering as: <span className="badge badge-gold" style={{ marginLeft: 6 }}>{form.role === 'guest' ? '🏖️ Guest' : '🏡 Host'}</span>
@@ -162,12 +173,14 @@ export default function RegisterPage() {
               {[
                 { label: 'Full Name', key: 'name', type: 'text', placeholder: 'Your full name' },
                 { label: 'Email Address', key: 'email', type: 'email', placeholder: 'you@example.com' },
-                { label: 'Password', key: 'password', type: 'password', placeholder: 'Min 6 characters' },
+                { label: 'Password', key: 'password', type: 'password', placeholder: 'Min 8 characters' },
                 { label: 'Confirm Password', key: 'confirm', type: 'password', placeholder: 'Repeat password' },
               ].map(field => (
                 <div key={field.key} style={{ marginBottom: 20 }}>
-                  <label style={{ display: 'block', color: '#9ca3af', fontSize: 13, fontWeight: 600, marginBottom: 8 }}>{field.label}</label>
+                  <label style={{ display: 'block', color: '#9ca3af', fontSize: 13, fontWeight: 600, marginBottom: 8 }} htmlFor={field.key}>{field.label}</label>
                   <input
+                    id={field.key}
+                    autoComplete={{ name: 'name', email: 'email' }[field.key] || 'new-password'}
                     type={field.type}
                     className="input-dark"
                     placeholder={field.placeholder}
@@ -181,9 +194,9 @@ export default function RegisterPage() {
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginBottom: 24 }}>
                 <input type="checkbox" id="terms" required style={{ marginTop: 3, accentColor: '#D4AF37' }} />
                 <label htmlFor="terms" style={{ color: '#6b7280', fontSize: 13, lineHeight: 1.5 }}>
-                  I agree to ResideX's{' '}
-                  <a href="#" style={{ color: '#D4AF37' }}>Terms of Service</a> and{' '}
-                  <a href="#" style={{ color: '#D4AF37' }}>Privacy Policy</a>
+                  I agree to ResideX&apos;s{' '}
+                  <Link href="/terms" target="_blank" style={{ color: '#D4AF37' }}>Terms of Service</Link> and{' '}
+                  <Link href="/privacy" target="_blank" style={{ color: '#D4AF37' }}>Privacy Policy</Link>
                 </label>
               </div>
 

@@ -1,13 +1,16 @@
 import { NextResponse } from 'next/server';
+import { handleError } from '@/lib/http';
 import { z } from 'zod';
 import { queryOne, runQuery, logActivity } from '@/lib/db';
+import { deletePhotoFiles, photoFilesOfHost } from '@/lib/photos';
 import { requireAuth } from '@/lib/auth';
 
 const updateUserSchema = z.object({
   status: z.enum(['Active', 'Suspended', 'Flagged']),
 });
 
-export async function PATCH(request, { params }) {
+export async function PATCH(request, context) {
+  const params = await context.params;
   const { user: admin, errorResponse } = await requireAuth(request, ['admin']);
   if (errorResponse) return errorResponse;
 
@@ -37,11 +40,12 @@ export async function PATCH(request, { params }) {
 
     return NextResponse.json({ id, status: parsed.data.status });
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to update user.' }, { status: 500 });
+    return handleError(error, 'Failed to update user.');
   }
 }
 
-export async function DELETE(request, { params }) {
+export async function DELETE(request, context) {
+  const params = await context.params;
   const { user: admin, errorResponse } = await requireAuth(request, ['admin']);
   if (errorResponse) return errorResponse;
 
@@ -55,7 +59,9 @@ export async function DELETE(request, { params }) {
     return NextResponse.json({ error: 'User not found.' }, { status: 404 });
   }
 
+  const files = await photoFilesOfHost(id);
   await runQuery(`DELETE FROM users WHERE id = ?`, [id]);
+  await deletePhotoFiles(files);
   await logActivity('🗑️', `Admin removed ${target.role} ${target.name} from the platform`, 'alert');
 
   return NextResponse.json({ ok: true });

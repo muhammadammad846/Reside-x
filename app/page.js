@@ -1,8 +1,8 @@
 'use client';
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { apiFetch, formatPrice, parseAmenities } from '@/lib/api';
+import InfoButton from '@/components/InfoButton';
+import { apiFetch, formatPrice, formatRating, localDate, parseAmenities } from '@/lib/api';
 import PropertyDetailModal from '@/components/PropertyDetailModal';
 
 const PAKISTAN_DESTINATIONS = [
@@ -16,62 +16,36 @@ const PAKISTAN_DESTINATIONS = [
   'Naran',
 ];
 
-const stats = [
-  { value: '10,000+', label: 'Verified Stays' },
-  { value: '25+', label: 'Cities Across Pakistan' },
-  { value: '200K+', label: 'Happy Guests' },
-  { value: '4.9★', label: 'Average Rating' },
-];
-
 const features = [
   {
     icon: '🔍',
     title: 'Smart Date & City Search',
+    topic: 'featureSearch',
     desc: 'Filter by Pakistani cities, travel dates, guest capacity, budget, and property type—with live availability checks.',
   },
   {
-    icon: '🛡️',
-    title: 'Verified Hosts & Properties',
-    desc: 'Every host is verified and reviewed by real guests. Book villas, chalets, and penthouses with peace of mind.',
+    icon: '⭐',
+    title: 'Reviews From Real Stays',
+    topic: 'featureReviews',
+    desc: 'Only guests with a confirmed stay can leave a review, so every rating comes from someone who booked.',
   },
   {
     icon: '💳',
     title: 'Transparent PKR & USD Pricing',
-    desc: 'Switch seamlessly between Pakistani Rupees (Rs.) and USD with free cancellation options up to 48 hours.',
+    topic: 'featurePricing',
+    desc: 'Switch between Pakistani Rupees (Rs.) and US Dollars at any time, with the full total shown before you book.',
   },
   {
     icon: '🌟',
-    title: 'Curated Luxury Standards',
-    desc: 'Handpicked stays from Margalla Hills to Clifton and Hunza Valley—built with power backup and high-speed Wi-Fi.',
+    title: 'Clear Listing Details',
+    topic: 'featureDetail',
+    desc: 'See amenities such as power backup and Wi-Fi, guest limits, and reserved dates before you send a request.',
   },
 ];
 
-const testimonials = [
-  {
-    name: 'Ayesha Khan',
-    role: 'Islamabad · Frequent Traveler',
-    avatar: 'AK',
-    text: 'Booked a panoramic chalet in Hunza through ResideX for our family trip. Live availability, clear PKR pricing, and zero booking stress.',
-    rating: 5,
-  },
-  {
-    name: 'Omar Farooq',
-    role: 'Karachi · Business Executive',
-    avatar: 'OF',
-    text: 'I travel weekly between Karachi, Lahore, and Islamabad. ResideX stays are cleaner, safer, and far better curated than standard hotel portals.',
-    rating: 5,
-  },
-  {
-    name: 'Zainab Raza',
-    role: 'Lahore · Architect',
-    avatar: 'ZR',
-    text: 'Being able to inspect real amenities like solar backup, read verified guest reviews, and reserve in two clicks makes ResideX feel truly world-class.',
-    rating: 5,
-  },
-];
+const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL;
 
 export default function LandingPage() {
-  const router = useRouter();
   const [scrolled, setScrolled] = useState(false);
   const [searchData, setSearchData] = useState({ location: '', checkin: '', checkout: '', guests: '' });
   const [activeFilter, setActiveFilter] = useState('All');
@@ -81,6 +55,7 @@ export default function LandingPage() {
   const [loadingProps, setLoadingProps] = useState(true);
   const [currentUser, setCurrentUser] = useState(null);
   const [detailProperty, setDetailProperty] = useState(null);
+  const [siteStats, setSiteStats] = useState(null);
 
   const loadProperties = useCallback(async (typeFilter, searchQuery, guestsCount, checkin, checkout, sort) => {
     setLoadingProps(true);
@@ -113,6 +88,10 @@ export default function LandingPage() {
   }, []);
 
   useEffect(() => {
+    apiFetch('/api/stats').then(setSiteStats).catch(() => setSiteStats(null));
+  }, []);
+
+  useEffect(() => {
     apiFetch('/api/auth/me')
       .then(res => setCurrentUser(res.user))
       .catch(() => setCurrentUser(null));
@@ -120,6 +99,8 @@ export default function LandingPage() {
 
   useEffect(() => {
     loadProperties(activeFilter, searchData.location, searchData.guests, searchData.checkin, searchData.checkout, sortBy);
+    // The search fields apply when the visitor presses Search, not on every key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeFilter, sortBy, loadProperties]);
 
   const toggleCurrency = (next) => {
@@ -138,16 +119,15 @@ export default function LandingPage() {
     document.getElementById('properties')?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  const handleBookFromModal = (prop) => {
-    if (currentUser?.role === 'guest') {
-      const q = new URLSearchParams({ book: String(prop.id) });
-      if (searchData.checkin) q.set('checkin', searchData.checkin);
-      if (searchData.checkout) q.set('checkout', searchData.checkout);
-      if (searchData.guests) q.set('guests', String(searchData.guests));
-      router.push(`/guest/dashboard?${q.toString()}`);
-    } else {
-      router.push('/login');
+  // Carries the searched dates and guests over to the property page.
+  const propertyHref = (prop) => {
+    const query = new URLSearchParams();
+    if (searchData.checkin && searchData.checkout) {
+      query.set('checkin', searchData.checkin);
+      query.set('checkout', searchData.checkout);
     }
+    if (searchData.guests) query.set('guests', String(searchData.guests));
+    return `/properties/${prop.id}${query.size ? `?${query}` : ''}`;
   };
 
   const dashboardHref = currentUser
@@ -158,13 +138,23 @@ export default function LandingPage() {
         : '/guest/dashboard'
     : '/login';
 
+  const stats = siteStats
+    ? [
+        { value: siteStats.stays, label: 'Available Stays', topic: 'homeStays' },
+        { value: siteStats.cities, label: 'Destinations', topic: 'homeCities' },
+        { value: siteStats.reviewCount, label: 'Guest Reviews', topic: 'homeReviews' },
+        { value: siteStats.averageRating ? `${siteStats.averageRating.toFixed(1)}★` : '—', label: 'Average Rating', topic: 'homeRating' },
+      ]
+    : [];
+  const testimonials = siteStats?.reviews || [];
+
   const filters = ['All', 'Villa', 'Penthouse', 'Chalet', 'Estate', 'Bungalow', 'Apartment'];
 
   return (
     <div style={{ background: '#080810', minHeight: '100vh', fontFamily: 'Inter, sans-serif' }}>
 
       {/* ─── NAVBAR ─── */}
-      <nav style={{
+      <nav className="home-nav" style={{
         position: 'fixed', top: 0, left: 0, right: 0, zIndex: 100,
         transition: 'all 0.3s',
         background: scrolled ? 'rgba(8,8,16,0.95)' : 'transparent',
@@ -187,7 +177,7 @@ export default function LandingPage() {
           </div>
         </Link>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '32px' }}>
+        <div className="home-links" style={{ display: 'flex', alignItems: 'center', gap: '32px' }}>
           {['Properties', 'How It Works', 'About', 'Contact'].map(item => (
             <a key={item} href={`#${item.toLowerCase().replace(/ /g, '-')}`} className="nav-link"
               style={{ color: '#d1d5db', fontSize: 14, fontWeight: 500, textDecoration: 'none' }}>
@@ -217,6 +207,7 @@ export default function LandingPage() {
                 {cur === 'PKR' ? '🇵🇰 PKR' : '🇺🇸 USD'}
               </button>
             ))}
+            <span style={{ alignSelf: 'center', marginRight: 6 }}><InfoButton topic="currency" /></span>
           </div>
 
           {currentUser ? (
@@ -239,7 +230,7 @@ export default function LandingPage() {
       </nav>
 
       {/* ─── HERO ─── */}
-      <section style={{ position: 'relative', height: '100vh', minHeight: 720, overflow: 'hidden' }}>
+      <section className="home-hero" style={{ position: 'relative', height: '100vh', minHeight: 720, overflow: 'hidden' }}>
         <img
           src="https://images.unsplash.com/photo-1613490493576-7fde63acd811?w=1600&q=80"
           alt="Luxury Villa"
@@ -247,14 +238,14 @@ export default function LandingPage() {
         />
         <div className="hero-overlay" style={{ position: 'absolute', inset: 0 }} />
 
-        <div style={{
+        <div className="home-hero-content" style={{
           position: 'relative', zIndex: 2, height: '100%',
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
           textAlign: 'center', padding: '0 20px', paddingTop: '80px',
         }}>
           <div className="fade-in-up" style={{ marginBottom: 16 }}>
             <span className="badge badge-gold" style={{ fontSize: 11, letterSpacing: '0.15em' }}>
-              ✦ PAKISTAN'S PREMIER LUXURY STAYS
+              ✦ PAKISTAN&apos;S PREMIER LUXURY STAYS
             </span>
           </div>
 
@@ -294,7 +285,8 @@ export default function LandingPage() {
                 <input
                   type={field.type}
                   placeholder={field.placeholder}
-                  min={field.type === 'number' ? 1 : undefined}
+                  aria-label={field.label.replace(/^\S+ /, '')}
+                  min={field.type === 'number' ? 1 : field.type === 'date' ? localDate() : undefined}
                   value={searchData[field.key]}
                   onChange={e => setSearchData({ ...searchData, [field.key]: e.target.value })}
                   onKeyDown={e => e.key === 'Enter' && handleSearchClick()}
@@ -309,6 +301,7 @@ export default function LandingPage() {
             <button onClick={handleSearchClick} className="btn-gold" style={{ borderRadius: 10, whiteSpace: 'nowrap', margin: '4px' }}>
               🔍 Search
             </button>
+            <span style={{ alignSelf: 'center', marginRight: 8 }}><InfoButton topic="homeSearch" /></span>
           </div>
 
           <div className="fade-in-up delay-400" style={{ marginTop: 22, display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center', maxWidth: 780 }}>
@@ -336,7 +329,7 @@ export default function LandingPage() {
         </div>
 
         {/* Scroll indicator */}
-        <div style={{ position: 'absolute', bottom: 26, left: '50%', transform: 'translateX(-50%)', textAlign: 'center' }}>
+        <div className="scroll-hint" style={{ position: 'absolute', bottom: 26, left: '50%', transform: 'translateX(-50%)', textAlign: 'center' }}>
           <div style={{ width: 24, height: 40, border: '2px solid rgba(212,175,55,0.4)', borderRadius: 12, margin: '0 auto 8px', display: 'flex', justifyContent: 'center', paddingTop: 6 }}>
             <div style={{ width: 3, height: 8, background: '#D4AF37', borderRadius: 2, animation: 'float 1.5s ease-in-out infinite' }} />
           </div>
@@ -345,27 +338,29 @@ export default function LandingPage() {
       </section>
 
       {/* ─── STATS ─── */}
+      {stats.length > 0 && (
       <section style={{ background: '#0f0f1c', borderTop: '1px solid rgba(212,175,55,0.1)', borderBottom: '1px solid rgba(212,175,55,0.1)', padding: '48px 5%' }}>
         <div className="responsive-grid-4" style={{ maxWidth: 1000, margin: '0 auto' }}>
           {stats.map(s => (
             <div key={s.label} style={{ textAlign: 'center' }}>
               <div style={{ fontFamily: 'Playfair Display, serif', fontSize: 40, fontWeight: 700, color: '#D4AF37' }}>{s.value}</div>
-              <div style={{ fontSize: 13, color: '#9ca3af', marginTop: 4 }}>{s.label}</div>
+              <div style={{ fontSize: 13, color: '#9ca3af', marginTop: 4 }}>{s.label}<InfoButton topic={s.topic} /></div>
             </div>
           ))}
         </div>
       </section>
+      )}
 
       {/* ─── PROPERTIES ─── */}
       <section id="properties" style={{ padding: '100px 5%' }}>
         <div style={{ maxWidth: 1280, margin: '0 auto' }}>
           <div style={{ textAlign: 'center', marginBottom: 48 }}>
             <p className="section-label" style={{ marginBottom: 12 }}>✦ DISCOVER PAKISTAN</p>
-            <h2 style={{ fontFamily: 'Playfair Display, serif', fontSize: 48, fontWeight: 700, color: '#fff', marginBottom: 16 }}>
-              Featured <span className="gold-text">Properties</span>
+            <h2 className="section-heading" style={{ fontFamily: 'Playfair Display, serif', fontSize: 48, fontWeight: 700, color: '#fff', marginBottom: 16 }}>
+              Featured <span className="gold-text">Properties</span><InfoButton topic="homeProperties" />
             </h2>
             <p style={{ color: '#9ca3af', fontSize: 16, maxWidth: 520, margin: '0 auto' }}>
-              Handpicked luxury stays across Pakistan—click any stay to inspect amenities, verified reviews, and live availability.
+              Handpicked luxury stays across Pakistan—click any stay to see amenities, guest reviews, and reserved dates.
             </p>
           </div>
 
@@ -383,6 +378,7 @@ export default function LandingPage() {
                   {f}
                 </button>
               ))}
+              <span style={{ alignSelf: 'center' }}><InfoButton topic="homeFilters" /></span>
             </div>
 
             <select
@@ -451,11 +447,11 @@ export default function LandingPage() {
                     <div style={{ padding: '20px' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
                         <div>
-                          <h3 style={{ color: '#fff', fontWeight: 700, fontSize: 17, marginBottom: 4 }}>{p.title}</h3>
+                          <h3 style={{ color: '#fff', fontWeight: 700, fontSize: 17, marginBottom: 4 }}>{p.title}<InfoButton topic="propertyCard" title={p.title} /></h3>
                           <p style={{ color: '#9ca3af', fontSize: 13 }}>📍 {p.location}</p>
                         </div>
                         <div style={{ textAlign: 'right' }}>
-                          <div style={{ color: '#D4AF37', fontWeight: 700, fontSize: 14 }}>★ {p.rating}</div>
+                          <div style={{ color: '#D4AF37', fontWeight: 700, fontSize: 14 }}>{formatRating(p.rating, p.reviews)}</div>
                           <div style={{ color: '#6b7280', fontSize: 12 }}>{p.reviews} reviews</div>
                         </div>
                       </div>
@@ -478,16 +474,14 @@ export default function LandingPage() {
                           <span key={item.val} style={{ color: '#9ca3af', fontSize: 12 }}>{item.icon} {item.val}</span>
                         ))}
                       </div>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDetailProperty(p);
-                        }}
+                      <Link
+                        href={propertyHref(p)}
+                        onClick={(e) => e.stopPropagation()}
                         className="btn-gold"
-                        style={{ width: '100%', marginTop: 16, justifyContent: 'center', fontSize: 14 }}
+                        style={{ width: '100%', marginTop: 16, justifyContent: 'center', fontSize: 14, textDecoration: 'none' }}
                       >
                         View Details & Book →
-                      </button>
+                      </Link>
                     </div>
                   </div>
                 );
@@ -502,15 +496,15 @@ export default function LandingPage() {
         <div style={{ maxWidth: 1280, margin: '0 auto' }}>
           <div style={{ textAlign: 'center', marginBottom: 70 }}>
             <p className="section-label" style={{ marginBottom: 12 }}>✦ PROCESS</p>
-            <h2 style={{ fontFamily: 'Playfair Display, serif', fontSize: 48, fontWeight: 700, color: '#fff' }}>
-              How <span className="gold-text">ResideX</span> Works
+            <h2 className="section-heading" style={{ fontFamily: 'Playfair Display, serif', fontSize: 48, fontWeight: 700, color: '#fff' }}>
+              How <span className="gold-text">ResideX</span> Works<InfoButton topic="homeHow" />
             </h2>
           </div>
           <div className="responsive-grid-3" style={{ gap: 32, position: 'relative' }}>
             {[
-              { step: '01', title: 'Search & Compare', desc: 'Filter stays by city across Pakistan, travel dates, guest count, amenities, and transparent PKR or USD rates.', icon: '🔍' },
-              { step: '02', title: 'Reserve With Confidence', desc: 'Inspect verified host profiles, guest reviews, and free cancellation policies before sending a booking request.', icon: '📋' },
-              { step: '03', title: 'Check In & Review', desc: 'Enjoy a curated luxury stay with host confirmation, and share your verified star rating after your trip.', icon: '🌟' },
+              { step: '01', topic: 'stepSearch', title: 'Search & Compare', desc: 'Filter stays by city across Pakistan, travel dates, guest count, amenities, and transparent PKR or USD rates.', icon: '🔍' },
+              { step: '02', topic: 'stepReserve', title: 'Reserve With Confidence', desc: 'Check guest reviews, reserved dates, and cancellation terms before sending a booking request.', icon: '📋' },
+              { step: '03', topic: 'stepReview', title: 'Check In & Review', desc: 'Enjoy your stay once the host confirms, then share a star rating to help the next guest.', icon: '🌟' },
             ].map((item) => (
               <div key={item.step} className="glass-card" style={{ padding: '40px 32px', textAlign: 'center', position: 'relative' }}>
                 <div style={{
@@ -523,7 +517,7 @@ export default function LandingPage() {
                 <div style={{ fontFamily: 'Playfair Display, serif', fontSize: 48, fontWeight: 700, color: 'rgba(212,175,55,0.1)', position: 'absolute', top: 20, right: 24 }}>
                   {item.step}
                 </div>
-                <h3 style={{ color: '#fff', fontSize: 20, fontWeight: 700, marginBottom: 12 }}>{item.title}</h3>
+                <h3 style={{ color: '#fff', fontSize: 20, fontWeight: 700, marginBottom: 12 }}>{item.title}<InfoButton topic={item.topic} /></h3>
                 <p style={{ color: '#9ca3af', lineHeight: 1.7, fontSize: 14 }}>{item.desc}</p>
               </div>
             ))}
@@ -536,8 +530,8 @@ export default function LandingPage() {
         <div className="responsive-grid-2" style={{ maxWidth: 1280, margin: '0 auto', gap: 60, alignItems: 'center' }}>
           <div>
             <p className="section-label" style={{ marginBottom: 16 }}>✦ WHY CHOOSE US</p>
-            <h2 style={{ fontFamily: 'Playfair Display, serif', fontSize: 48, fontWeight: 700, color: '#fff', lineHeight: 1.2, marginBottom: 20 }}>
-              Built for <span className="gold-text">Modern</span><br />Hospitality in Pakistan
+            <h2 className="section-heading" style={{ fontFamily: 'Playfair Display, serif', fontSize: 48, fontWeight: 700, color: '#fff', lineHeight: 1.2, marginBottom: 20 }}>
+              Built for <span className="gold-text">Modern</span><br />Hospitality in Pakistan<InfoButton topic="homeWhy" />
             </h2>
             <p style={{ color: '#9ca3af', fontSize: 16, lineHeight: 1.8, marginBottom: 40 }}>
               Combining the effortless discovery of Airbnb with the structured reliability of Booking.com—tailored for cities and northern retreats across Pakistan.
@@ -552,7 +546,7 @@ export default function LandingPage() {
                 onMouseOver={e => { e.currentTarget.style.borderColor = 'rgba(212,175,55,0.4)'; e.currentTarget.style.transform = 'translateY(-4px)'; }}
                 onMouseOut={e => { e.currentTarget.style.borderColor = 'rgba(212,175,55,0.15)'; e.currentTarget.style.transform = 'translateY(0)'; }}>
                 <div style={{ fontSize: 32, marginBottom: 14 }}>{f.icon}</div>
-                <h3 style={{ color: '#fff', fontWeight: 700, fontSize: 16, marginBottom: 8 }}>{f.title}</h3>
+                <h3 style={{ color: '#fff', fontWeight: 700, fontSize: 16, marginBottom: 8 }}>{f.title}<InfoButton topic={f.topic} /></h3>
                 <p style={{ color: '#9ca3af', fontSize: 13, lineHeight: 1.6 }}>{f.desc}</p>
               </div>
             ))}
@@ -561,31 +555,32 @@ export default function LandingPage() {
       </section>
 
       {/* ─── TESTIMONIALS ─── */}
+      {testimonials.length > 0 && (
       <section style={{ background: '#0f0f1c', padding: '100px 5%', borderTop: '1px solid rgba(212,175,55,0.1)' }}>
         <div style={{ maxWidth: 1280, margin: '0 auto' }}>
           <div style={{ textAlign: 'center', marginBottom: 60 }}>
             <p className="section-label" style={{ marginBottom: 12 }}>✦ TESTIMONIALS</p>
-            <h2 style={{ fontFamily: 'Playfair Display, serif', fontSize: 48, fontWeight: 700, color: '#fff' }}>
-              What Our <span className="gold-text">Guests Say</span>
+            <h2 className="section-heading" style={{ fontFamily: 'Playfair Display, serif', fontSize: 48, fontWeight: 700, color: '#fff' }}>
+              What Our <span className="gold-text">Guests Say</span><InfoButton topic="homeTestimonials" />
             </h2>
           </div>
           <div className="responsive-grid-3" style={{ gap: 28 }}>
             {testimonials.map(t => (
-              <div key={t.name} className="glass-card" style={{ padding: '32px', transition: 'all 0.3s' }}
+              <div key={t.id} className="glass-card" style={{ padding: '32px', transition: 'all 0.3s' }}
                 onMouseOver={e => { e.currentTarget.style.borderColor = 'rgba(212,175,55,0.35)'; }}
                 onMouseOut={e => { e.currentTarget.style.borderColor = 'rgba(212,175,55,0.15)'; }}>
                 <div style={{ color: '#D4AF37', fontSize: 20, marginBottom: 16 }}>{'★'.repeat(t.rating)}</div>
                 <p style={{ color: '#d1d5db', fontSize: 14, lineHeight: 1.8, marginBottom: 24, fontStyle: 'italic' }}>
-                  "{t.text}"
+                  &ldquo;{t.comment}&rdquo;
                 </p>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <div style={{
                     width: 44, height: 44, borderRadius: '50%', background: 'linear-gradient(135deg, #D4AF37, #f5d98a)',
                     display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#080810', fontSize: 14,
-                  }}>{t.avatar}</div>
+                  }}>{t.guest_avatar}</div>
                   <div>
-                    <div style={{ color: '#fff', fontWeight: 700, fontSize: 14 }}>{t.name}</div>
-                    <div style={{ color: '#9ca3af', fontSize: 12 }}>{t.role}</div>
+                    <div style={{ color: '#fff', fontWeight: 700, fontSize: 14 }}>{t.guest_name}<InfoButton topic="testimonial" /></div>
+                    <div style={{ color: '#9ca3af', fontSize: 12 }}>{t.property}</div>
                   </div>
                 </div>
               </div>
@@ -593,6 +588,7 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
+      )}
 
       {/* ─── CTA ─── */}
       <section style={{ padding: '100px 5%' }}>
@@ -601,11 +597,11 @@ export default function LandingPage() {
             <div style={{ position: 'absolute', top: -60, left: -60, width: 200, height: 200, background: 'radial-gradient(circle, rgba(212,175,55,0.15) 0%, transparent 70%)', borderRadius: '50%' }} />
             <div style={{ position: 'absolute', bottom: -60, right: -60, width: 200, height: 200, background: 'radial-gradient(circle, rgba(212,175,55,0.1) 0%, transparent 70%)', borderRadius: '50%' }} />
             <p className="section-label" style={{ marginBottom: 16 }}>✦ GET STARTED TODAY</p>
-            <h2 style={{ fontFamily: 'Playfair Display, serif', fontSize: 44, fontWeight: 700, color: '#fff', marginBottom: 16 }}>
-              Ready to Find Your<br /><span className="gold-text">Dream Stay?</span>
+            <h2 className="section-heading" style={{ fontFamily: 'Playfair Display, serif', fontSize: 44, fontWeight: 700, color: '#fff', marginBottom: 16 }}>
+              Ready to Find Your<br /><span className="gold-text">Dream Stay?</span><InfoButton topic="homeStart" />
             </h2>
             <p style={{ color: '#9ca3af', fontSize: 16, marginBottom: 40 }}>
-              Book luxury stays across Pakistan or list your own property as a verified host.
+              Book luxury stays across Pakistan or list your own property as a host.
             </p>
             <div style={{ display: 'flex', gap: 16, justifyContent: 'center', flexWrap: 'wrap' }}>
               <Link href="/register">
@@ -622,45 +618,55 @@ export default function LandingPage() {
       {/* ─── FOOTER ─── */}
       <footer id="contact" style={{ background: '#0f0f1c', borderTop: '1px solid rgba(212,175,55,0.1)', padding: '60px 5% 30px' }}>
         <div style={{ maxWidth: 1280, margin: '0 auto' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr', gap: 48, marginBottom: 48 }}>
+          <div className="footer-grid">
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20 }}>
                 <div style={{ width: 36, height: 36, background: 'linear-gradient(135deg, #D4AF37, #f5d98a)', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, color: '#080810', fontSize: 16 }}>R</div>
                 <span style={{ fontFamily: 'Playfair Display, serif', fontSize: 20, fontWeight: 700, color: '#fff' }}>ResideX</span>
               </div>
               <p style={{ color: '#6b7280', fontSize: 13, lineHeight: 1.8, maxWidth: 280 }}>
-                Pakistan's curated luxury rental platform—connecting travelers with verified villas, chalets, and urban penthouses.
+                Pakistan's curated luxury rental platform—connecting travelers with villas, chalets, and urban penthouses.
               </p>
             </div>
             {[
-              { title: 'Destinations', links: ['Islamabad', 'Lahore', 'Karachi', 'Hunza & Skardu'] },
-              { title: 'Platform', links: ['Search Properties', 'Become a Host', 'Verified Stays', 'Guest Reviews'] },
-              { title: 'Support', links: ['Help Center', 'Cancellation Policy', 'Privacy Policy', 'Terms of Service'] },
+              {
+                title: 'Destinations',
+                links: ['Islamabad', 'Lahore', 'Karachi', 'Hunza', 'Skardu'].map(city => ({
+                  label: city, href: '#properties', onClick: () => handleQuickLocation(city),
+                })),
+              },
+              {
+                title: 'Platform',
+                links: [
+                  { label: 'Search Properties', href: '#properties' },
+                  { label: 'How It Works', href: '#how-it-works' },
+                  { label: 'Become a Host', href: '/register' },
+                ],
+              },
+              {
+                title: 'Support',
+                links: [
+                  ...(SUPPORT_EMAIL ? [{ label: SUPPORT_EMAIL, href: `mailto:${SUPPORT_EMAIL}` }] : []),
+                  { label: 'Cancellation Policy', href: '/terms#cancellation' },
+                  { label: 'Privacy Policy', href: '/privacy' },
+                  { label: 'Terms of Service', href: '/terms' },
+                ],
+              },
             ].map(col => (
               <div key={col.title}>
                 <h4 style={{ color: '#D4AF37', fontWeight: 700, fontSize: 13, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 20 }}>{col.title}</h4>
                 {col.links.map(link => (
-                  <a key={link} href="#properties" style={{ display: 'block', color: '#6b7280', fontSize: 13, marginBottom: 10, textDecoration: 'none', transition: 'color 0.2s' }}
-                    onMouseOver={e => e.target.style.color = '#D4AF37'}
-                    onMouseOut={e => e.target.style.color = '#6b7280'}>
-                    {link}
-                  </a>
+                  <Link key={link.label} href={link.href} onClick={link.onClick} className="nav-link"
+                    style={{ display: 'table', color: '#9ca3af', fontSize: 13, marginBottom: 10 }}>
+                    {link.label}
+                  </Link>
                 ))}
               </div>
             ))}
           </div>
           <hr className="gold-divider" style={{ opacity: 0.3 }} />
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 24, flexWrap: 'wrap', gap: 12 }}>
-            <p style={{ color: '#4b5563', fontSize: 13 }}>© 2026 ResideX Pakistan. All rights reserved.</p>
-            <div style={{ display: 'flex', gap: 20 }}>
-              {['🐦 Twitter', '📸 Instagram', '💼 LinkedIn'].map(s => (
-                <a key={s} href="#" style={{ color: '#4b5563', fontSize: 13, textDecoration: 'none', transition: 'color 0.2s' }}
-                  onMouseOver={e => e.target.style.color = '#D4AF37'}
-                  onMouseOut={e => e.target.style.color = '#4b5563'}>
-                  {s}
-                </a>
-              ))}
-            </div>
+            <p style={{ color: '#4b5563', fontSize: 13 }}>© {new Date().getFullYear()} ResideX Pakistan. All rights reserved.</p>
           </div>
         </div>
       </footer>
@@ -671,7 +677,7 @@ export default function LandingPage() {
           property={detailProperty}
           currency={currency}
           onClose={() => setDetailProperty(null)}
-          onBook={handleBookFromModal}
+          href={propertyHref(detailProperty)}
         />
       )}
     </div>

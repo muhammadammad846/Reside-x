@@ -1,72 +1,36 @@
 import { NextResponse } from 'next/server';
+import { handleError } from '@/lib/http';
 import { z } from 'zod';
-import { queryAll, queryOne, runQuery, logActivity } from '@/lib/db';
+import { queryOne, runQuery, logActivity } from '@/lib/db';
+import { deletePhotoFiles, photoFilesOfProperty } from '@/lib/photos';
 import { requireAuth } from '@/lib/auth';
-
-function parseAmenitiesField(raw) {
-  if (Array.isArray(raw)) return raw;
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
+import { getPropertyDetails } from '@/lib/properties';
+import { todayString } from '@/lib/config';
+import { amenitiesField, amenitiesToList, imageUrl, parseAmenitiesField } from '@/lib/validation';
 
 const updatePropertySchema = z.object({
-  title: z.string().trim().min(2).optional(),
-  location: z.string().trim().min(2).optional(),
-  description: z.string().trim().optional(),
-  amenities: z.union([z.array(z.string()), z.string()]).optional(),
-  price: z.coerce.number().positive().optional(),
-  beds: z.coerce.number().int().min(1).optional(),
-  baths: z.coerce.number().int().min(1).optional(),
-  guests: z.coerce.number().int().min(1).optional(),
-  type: z.string().trim().min(1).optional(),
+  title: z.string().trim().min(2).max(120).optional(),
+  location: z.string().trim().min(2).max(160).optional(),
+  description: z.string().trim().max(5000).optional(),
+  amenities: amenitiesField.optional(),
+  price: z.coerce.number().positive().max(100000).optional(),
+  beds: z.coerce.number().int().min(1).max(100).optional(),
+  baths: z.coerce.number().int().min(1).max(100).optional(),
+  guests: z.coerce.number().int().min(1).max(100).optional(),
+  type: z.string().trim().min(1).max(40).optional(),
   status: z.enum(['Active', 'Paused']).optional(),
-  image: z.string().trim().optional(),
+  image: imageUrl.optional(),
 });
 
-export async function GET(_request, { params }) {
-  const id = Number(params.id);
-  const property = await queryOne(
-    `SELECT p.*, p.reviews_count AS reviews, u.name AS host, u.avatar AS host_avatar
-     FROM properties p
-     JOIN users u ON p.host_id = u.id
-     WHERE p.id = ?`,
-    [id]
-  );
-  if (!property) {
-    return NextResponse.json({ error: 'Property not found.' }, { status: 404 });
-  }
-
-  const reviews = await queryAll(
-    `SELECT r.id, r.rating, r.comment, r.created_at, u.name AS guest_name, u.avatar AS guest_avatar
-     FROM reviews r
-     JOIN users u ON r.guest_id = u.id
-     WHERE r.property_id = ?
-     ORDER BY r.id DESC`,
-    [id]
-  );
-
-  const bookedDates = await queryAll(
-    `SELECT checkin, checkout FROM bookings WHERE property_id = ? AND status = 'Confirmed' ORDER BY checkin ASC`,
-    [id]
-  );
-
-  return NextResponse.json({
-    property: {
-      ...property,
-      amenities: parseAmenitiesField(property.amenities),
-      available: property.status === 'Active',
-    },
-    reviews,
-    bookedDates,
-  });
+export async function GET(_request, context) {
+  const { id } = await context.params;
+  const details = await getPropertyDetails(Number(id));
+  if (!details) return NextResponse.json({ error: 'Property not found.' }, { status: 404 });
+  return NextResponse.json(details);
 }
 
-export async function PATCH(request, { params }) {
+export async function PATCH(request, context) {
+  const params = await context.params;
   const { user, errorResponse } = await requireAuth(request, ['host', 'admin']);
   if (errorResponse) return errorResponse;
 
@@ -89,13 +53,7 @@ export async function PATCH(request, { params }) {
     const d = parsed.data;
     let amenitiesJson = existing.amenities;
     if (d.amenities !== undefined) {
-      const list = Array.isArray(d.amenities)
-        ? d.amenities
-        : String(d.amenities)
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean);
-      amenitiesJson = JSON.stringify(list);
+      amenitiesJson = JSON.stringify(amenitiesToList(d.amenities));
     }
 
     await runQuery(
@@ -113,7 +71,7 @@ export async function PATCH(request, { params }) {
         d.guests ?? existing.guests,
         d.type ?? existing.type,
         d.status ?? existing.status,
-        d.image && d.image.startsWith('http') ? d.image : existing.image,
+        d.image || existing.image,
         id,
       ]
     );
@@ -127,11 +85,12 @@ export async function PATCH(request, { params }) {
       },
     });
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to update property.' }, { status: 500 });
+    return handleError(error, 'Failed to update property.');
   }
 }
 
-export async function DELETE(request, { params }) {
+export async function DELETE(request, context) {
+  const params = await context.params;
   const { user, errorResponse } = await requireAuth(request, ['host', 'admin']);
   if (errorResponse) return errorResponse;
 
@@ -144,7 +103,20 @@ export async function DELETE(request, { params }) {
     return NextResponse.json({ error: 'You can only delete your own properties.' }, { status: 403 });
   }
 
+  const upcoming = await queryOne(
+    `SELECT id FROM bookings WHERE property_id = ? AND status IN ('Pending', 'Confirmed') AND checkout > ?`,
+    [id, todayString()]
+  );
+  if (upcoming) {
+    return NextResponse.json(
+      { error: 'This property has upcoming bookings. Pause the listing, or close those bookings first.' },
+      { status: 409 }
+    );
+  }
+
+  const files = await photoFilesOfProperty(id);
   await runQuery(`DELETE FROM properties WHERE id = ?`, [id]);
+  await deletePhotoFiles(files);
   await logActivity('🗑️', `${user.name} removed property "${existing.title}"`, 'host');
 
   return NextResponse.json({ ok: true });

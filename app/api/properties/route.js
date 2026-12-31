@@ -1,33 +1,24 @@
 import { NextResponse } from 'next/server';
+import { handleError } from '@/lib/http';
 import { z } from 'zod';
 import { queryAll, queryOne, runQuery, logActivity } from '@/lib/db';
+import { DEFAULT_IMAGE } from '@/lib/photos';
 import { requireAuth } from '@/lib/auth';
+import { amenitiesField, amenitiesToList, imageUrl, parseAmenitiesField } from '@/lib/validation';
 
-const DEFAULT_IMAGE = 'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?w=800&q=80';
-
-function parseAmenitiesField(raw) {
-  if (Array.isArray(raw)) return raw;
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
 
 const createPropertySchema = z.object({
-  title: z.string().trim().min(2, 'Property title is required.'),
-  location: z.string().trim().min(2, 'Location is required.'),
-  description: z.string().trim().optional().default(''),
-  amenities: z.union([z.array(z.string()), z.string()]).optional().default([]),
-  price: z.coerce.number().positive('Price per night must be greater than 0.'),
-  beds: z.coerce.number().int().min(1).default(1),
-  baths: z.coerce.number().int().min(1).default(1),
-  guests: z.coerce.number().int().min(1).default(2),
-  type: z.string().trim().min(1).default('Villa'),
-  image: z.string().trim().optional().default(''),
-  tag: z.string().trim().optional().default('New'),
+  title: z.string().trim().min(2, 'Property title is required.').max(120),
+  location: z.string().trim().min(2, 'Location is required.').max(160),
+  description: z.string().trim().max(5000).optional().default(''),
+  amenities: amenitiesField.optional().default([]),
+  price: z.coerce.number().positive('Price per night must be greater than 0.').max(100000),
+  beds: z.coerce.number().int().min(1).max(100).default(1),
+  baths: z.coerce.number().int().min(1).max(100).default(1),
+  guests: z.coerce.number().int().min(1).max(100).default(2),
+  type: z.string().trim().min(1).max(40).default('Villa'),
+  image: imageUrl.optional().default(''),
+  tag: z.string().trim().max(40).optional().default('New'),
 });
 
 export async function GET(request) {
@@ -79,6 +70,13 @@ export async function GET(request) {
         )`
       );
       params.push(checkin, checkout);
+      conditions.push(
+        `NOT EXISTS (
+          SELECT 1 FROM blocked_dates d
+          WHERE d.property_id = p.id AND d.start_date < ? AND d.end_date > ?
+        )`
+      );
+      params.push(checkout, checkin);
     }
 
     let orderBy = 'p.id ASC';
@@ -110,7 +108,7 @@ export async function GET(request) {
 
     return NextResponse.json({ properties });
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to load properties.' }, { status: 500 });
+    return handleError(error, 'Failed to load properties.');
   }
 }
 
@@ -126,25 +124,18 @@ export async function POST(request) {
     }
 
     const data = parsed.data;
-    const imageUrl = data.image && data.image.startsWith('http') ? data.image : DEFAULT_IMAGE;
-    const amenitiesList = Array.isArray(data.amenities)
-      ? data.amenities
-      : String(data.amenities)
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
-
-    const finalAmenities = amenitiesList.length > 0 ? amenitiesList : ['High-Speed Wi-Fi', 'Free Parking', '24/7 Security'];
+    const imageUrl = data.image || DEFAULT_IMAGE;
+    const amenitiesList = amenitiesToList(data.amenities);
 
     const result = await runQuery(
       `INSERT INTO properties (host_id, title, location, description, amenities, price, type, beds, baths, guests, image, tag, status, rating, reviews_count)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', 4.9, 0)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', 0, 0)`,
       [
         user.id,
         data.title,
         data.location,
         data.description || `Curated ${data.type.toLowerCase()} in ${data.location} hosted by ${user.name}.`,
-        JSON.stringify(finalAmenities),
+        JSON.stringify(amenitiesList),
         data.price,
         data.type,
         data.beds,
@@ -175,6 +166,6 @@ export async function POST(request) {
       { status: 201 }
     );
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to create property.' }, { status: 500 });
+    return handleError(error, 'Failed to create property.');
   }
 }

@@ -1,13 +1,16 @@
 import { NextResponse } from 'next/server';
+import { handleError } from '@/lib/http';
 import { z } from 'zod';
 import { queryOne, runQuery, logActivity, getInitials } from '@/lib/db';
+import { newPassword } from '@/lib/validation';
+import { assertUnderLimit, clientIp, countAttempt } from '@/lib/rateLimit';
 import { hashPassword, signToken, setAuthCookie } from '@/lib/auth';
 
 const registerSchema = z.object({
-  name: z.string().trim().min(2, 'Full name must be at least 2 characters.'),
-  email: z.string().trim().email('Please enter a valid email address.'),
-  password: z.string().min(6, 'Password must be at least 6 characters.'),
-  role: z.enum(['guest', 'host'], { errorMap: () => ({ message: 'Please choose Guest or Host.' }) }),
+  name: z.string().trim().min(2, 'Full name must be at least 2 characters.').max(80),
+  email: z.string().trim().max(254).email('Please enter a valid email address.'),
+  password: newPassword,
+  role: z.enum(['guest', 'host'], { error: 'Please choose Guest or Host.' }),
 });
 
 export async function POST(request) {
@@ -17,6 +20,10 @@ export async function POST(request) {
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Invalid registration data.' }, { status: 400 });
     }
+
+    const ipKey = `register:ip:${clientIp(request)}`;
+    assertUnderLimit(ipKey, 20);
+    countAttempt(ipKey, 60 * 60 * 1000);
 
     const email = parsed.data.email.toLowerCase();
     const existing = await queryOne(`SELECT id FROM users WHERE email = ?`, [email]);
@@ -47,6 +54,6 @@ export async function POST(request) {
     const response = NextResponse.json({ user: newUser }, { status: 201 });
     return setAuthCookie(response, token);
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to create account.' }, { status: 500 });
+    return handleError(error, 'Failed to create account.');
   }
 }

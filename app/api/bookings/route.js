@@ -1,21 +1,24 @@
 import { NextResponse } from 'next/server';
+import { randomBytes } from 'node:crypto';
+import { ApiError, handleError } from '@/lib/http';
+import { todayString } from '@/lib/config';
+import { isoDate } from '@/lib/validation';
+import { hasBlockedOverlap, hasConfirmedOverlap } from '@/lib/bookings';
 import { z } from 'zod';
-import { queryAll, queryOne, runQuery, logActivity } from '@/lib/db';
+import { queryAll, transaction, logActivity } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
+
+const MAX_NIGHTS = 90;
 
 const createBookingSchema = z.object({
   propertyId: z.coerce.number().int().positive(),
-  checkin: z.string().min(1, 'Check-in date is required.'),
-  checkout: z.string().min(1, 'Check-out date is required.'),
+  checkin: isoDate('Please choose a valid check-in date.'),
+  checkout: isoDate('Please choose a valid check-out date.'),
   guests: z.coerce.number().int().min(1, 'At least 1 guest is required.'),
 });
 
 function calculateNights(checkin, checkout) {
-  const start = new Date(checkin);
-  const end = new Date(checkout);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 0;
-  const diffMs = end.getTime() - start.getTime();
-  return Math.round(diffMs / (1000 * 60 * 60 * 24));
+  return Math.round((Date.parse(checkout) - Date.parse(checkin)) / (1000 * 60 * 60 * 24));
 }
 
 export async function GET(request) {
@@ -63,7 +66,7 @@ export async function GET(request) {
 
     return NextResponse.json({ bookings: rows });
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to load bookings.' }, { status: 500 });
+    return handleError(error, 'Failed to load bookings.');
   }
 }
 
@@ -84,58 +87,56 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Check-out date must be at least 1 day after Check-in.' }, { status: 400 });
     }
 
-    const property = await queryOne(`SELECT * FROM properties WHERE id = ?`, [propertyId]);
-    if (!property) {
-      return NextResponse.json({ error: 'Property not found.' }, { status: 404 });
+    if (nights > MAX_NIGHTS) {
+      return NextResponse.json({ error: `A booking can be at most ${MAX_NIGHTS} nights.` }, { status: 400 });
     }
-    if (property.status !== 'Active') {
-      return NextResponse.json({ error: 'This property is currently paused and unavailable.' }, { status: 400 });
+    if (checkin < todayString()) {
+      return NextResponse.json({ error: 'Check-in date cannot be in the past.' }, { status: 400 });
     }
-    if (guests > property.guests) {
-      return NextResponse.json(
-        { error: `Maximum allowed guests for this property is ${property.guests}.` },
-        { status: 400 }
+
+    const created = await transaction(({ one, run }) => {
+      const property = one(
+        `SELECT p.*, u.status AS host_status FROM properties p JOIN users u ON p.host_id = u.id WHERE p.id = ?`,
+        [propertyId]
       );
-    }
+      if (!property) throw new ApiError(404, 'Property not found.');
+      if (property.status !== 'Active' || property.host_status === 'Suspended') {
+        throw new ApiError(400, 'This property is currently paused and unavailable.');
+      }
+      if (guests > property.guests) {
+        throw new ApiError(400, `Maximum allowed guests for this property is ${property.guests}.`);
+      }
+      if (hasConfirmedOverlap(one, { propertyId, checkin, checkout })) {
+        throw new ApiError(409, 'Selected dates overlap with an existing confirmed reservation. Please choose different dates.');
+      }
+      if (hasBlockedOverlap(one, { propertyId, checkin, checkout })) {
+        throw new ApiError(409, 'The host is not taking bookings on some of these dates. Please choose different dates.');
+      }
 
-    // Check overlap with existing Confirmed bookings for the same property
-    const conflict = await queryOne(
-      `SELECT id FROM bookings
-       WHERE property_id = ? AND status = 'Confirmed'
-         AND NOT (checkout <= ? OR checkin >= ?)`,
-      [propertyId, checkin, checkout]
-    );
-    if (conflict) {
-      return NextResponse.json(
-        { error: 'Selected dates overlap with an existing confirmed reservation. Please choose different dates.' },
-        { status: 409 }
+      const { lastInsertRowid } = run(
+        `INSERT INTO bookings (booking_code, property_id, guest_id, checkin, checkout, guests_count, nights, total_price, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')`,
+        [
+          `BK-${randomBytes(4).toString('hex').toUpperCase()}`,
+          propertyId, user.id, checkin, checkout, guests, nights,
+          Math.round(nights * property.price * 100) / 100,
+        ]
       );
-    }
-
-    const totalPrice = nights * Number(property.price);
-    const code = `BK-${Math.floor(100 + Math.random() * 900)}${Date.now().toString().slice(-2)}`;
-
-    const result = await runQuery(
-      `INSERT INTO bookings (booking_code, property_id, guest_id, checkin, checkout, guests_count, nights, total_price, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')`,
-      [code, propertyId, user.id, checkin, checkout, guests, nights, totalPrice]
-    );
-
-    const created = await queryOne(
-      `SELECT b.*, p.title AS property, p.location, p.image
-       FROM bookings b JOIN properties p ON b.property_id = p.id
-       WHERE b.id = ?`,
-      [result.lastInsertRowid]
-    );
+      return one(
+        `SELECT b.*, p.title AS property, p.location, p.image
+         FROM bookings b JOIN properties p ON b.property_id = p.id WHERE b.id = ?`,
+        [lastInsertRowid]
+      );
+    });
 
     await logActivity(
       '📅',
-      `${user.name} requested booking for "${property.title}" (${checkin} to ${checkout})`,
+      `${user.name} requested booking for "${created.property}" (${checkin} to ${checkout})`,
       'booking'
     );
 
     return NextResponse.json({ booking: created }, { status: 201 });
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to submit booking.' }, { status: 500 });
+    return handleError(error, 'Failed to submit booking.');
   }
 }

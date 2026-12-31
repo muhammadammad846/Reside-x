@@ -25,7 +25,7 @@ The homepage introduces the brand and gives users a clear path to sign in, regis
 The registration page allows a new user to create an account and select a role. Users can choose between Guest and Host. After registration, they are redirected to the corresponding dashboard.
 
 ### 3. Login system
-Registration and login use the app's API routes, password hashing, and a signed authentication cookie. The database is initialized and seeded with demo accounts on first run.
+Registration and login use the app's API routes, password hashing, and a signed authentication cookie. Repeated wrong passwords are blocked for up to 15 minutes, and changing a password signs out other devices.
 
 ### 4. Role-based dashboards
 The API checks the authenticated user's role before allowing access to protected operations and dashboards. Guest, host, and admin data is stored in a local SQLite database.
@@ -39,7 +39,7 @@ Guests are end users who want to rent properties. Their dashboard allows them to
 - filter properties by type and budget
 - view property details such as price, bedrooms, bathrooms, and guest capacity
 - check if a property is available before booking
-- submit booking requests
+- send booking requests for the host to accept
 - view their bookings and booking history
 - manage saved or favorite properties
 - update their personal profile information
@@ -75,6 +75,11 @@ The admin dashboard is used to maintain quality, security, and control over the 
 
 ## Key Features of the Project
 
+- a shareable page for every property, with an availability calendar
+- a host calendar for blocking dates
+- photo uploads with a gallery on each property page
+- admin charts for bookings by month, revenue by city and booking status
+- "i" buttons on tabs, titles and cards that explain each feature (text in `lib/infoContent.js`)
 - modern landing page for a luxury property marketplace
 - role-based login and registration flow
 - guest property browsing and booking interface
@@ -91,34 +96,82 @@ This project is built using:
 - Next.js
 - React
 - JavaScript
-- SQLite (`sql.js`) for local data persistence
+- SQLite, built into Node.js, for data storage
 - JWT authentication with HTTP-only cookies
 - bcrypt password hashing
 - CSS styling with custom design patterns
 
-## Demo Credentials
+## Run on Your Computer
 
-The application includes demo login accounts for testing:
+You need Node.js 22.13 or newer.
+
+**Windows:** double-click `start-residex.bat`.
+
+**Any system:**
+
+```bash
+npm ci
+npm run setup
+npm run build
+npm start
+```
+
+Then open http://localhost:3000. `npm run setup` creates `.env.local` with a random secret and turns on demo mode. While you are changing code, use `npm run dev` instead of the last two commands.
+
+### Demo accounts
+
+Only available while `SEED_DEMO_DATA=true`:
 
 - Guest: guest@residex.com / guest123
 - Host: host@residex.com / host123
 - Admin: admin@residex.com / admin123
 
-These demo accounts are inserted into the local database on its first run.
-
-## Run Locally
+## Tests
 
 ```bash
-npm install
-npm run dev
+npm run build
+npm test
 ```
 
-The app creates `data/residex.sqlite` locally when it starts; this database is intentionally excluded from Git. Set a unique `JWT_SECRET` in your deployment environment.
+The tests start the app with a temporary database, so your own data is not touched.
 
-## Current Project Status
+## Put It Online
 
-The project includes a Next.js API backend for authentication, profiles, properties, bookings, favorites, reviews, and admin operations. SQLite is used for local persistence; production deployments should use persistent storage and configure a unique `JWT_SECRET`.
+ResideX keeps its data in one SQLite file, with uploaded photos in an `uploads` folder beside it, so it needs a server with a permanent disk, such as a VPS. It will lose data on serverless hosts such as Vercel or Netlify. Run one copy of the app.
 
-## Summary
+1. Copy the project to the server **without** `data/` and `.env.local`, then run `npm ci`.
+2. Copy `.env.example` to `.env.local` and fill it in:
+   - `JWT_SECRET`: a new random value. The app will not start without it.
+   - `SEED_DEMO_DATA=false`
+   - `ADMIN_EMAIL` and `ADMIN_PASSWORD`: your first admin account.
+   - `NEXT_PUBLIC_SITE_URL` and `NEXT_PUBLIC_SUPPORT_EMAIL`: needed before you build.
+   - `DATABASE_PATH`: a folder that survives updates, for example `/var/lib/residex/residex.sqlite`.
+3. Run `npm run build`, then keep `npm start -- -H 127.0.0.1` running with a process manager such as systemd or pm2.
+4. Put a web server with HTTPS in front. Sign-in needs HTTPS on a real domain. For nginx:
 
-ResideX is a luxury rental platform where guests explore and book properties, hosts manage listings, and admins oversee platform activity through role-based dashboards.
+   ```nginx
+   location / {
+     proxy_pass http://127.0.0.1:3000;
+     proxy_set_header Host $host;
+     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+     proxy_set_header X-Forwarded-Proto $scheme;
+     client_max_body_size 6m;
+   }
+   ```
+
+5. Sign in as admin, then remove `ADMIN_PASSWORD` from `.env.local`.
+6. Have a lawyer review `app/terms/page.js` and `app/privacy/page.js`. They are starter texts.
+
+**Health check:** `GET /api/health` returns `{"ok":true}`.
+
+**Backups:** with the `sqlite3` tool installed, run this daily and keep the copies on another machine:
+
+```bash
+sqlite3 /var/lib/residex/residex.sqlite ".backup '/backups/residex.sqlite'"
+cp -r /var/lib/residex/uploads /backups/
+```
+
+## Not Included Yet
+
+- Online payments. Earnings and commission are calculated, not collected.
+- Email: no password reset, email verification or booking notifications.

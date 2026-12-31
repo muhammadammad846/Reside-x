@@ -2,7 +2,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import AdminCharts from '@/components/AdminCharts';
+import InfoButton from '@/components/InfoButton';
+import NavTab from '@/components/NavTab';
 import { apiFetch, formatMemberSince } from '@/lib/api';
+
+const TAB_INFO = { overview: 'adminOverview', hosts: 'adminHosts', guests: 'adminGuests', activity: 'adminActivity', reports: 'adminReports' };
 
 export default function AdminDashboard() {
   const router = useRouter();
@@ -11,6 +16,7 @@ export default function AdminDashboard() {
   const [hosts, setHosts] = useState([]);
   const [guests, setGuests] = useState([]);
   const [activities, setActivities] = useState([]);
+  const [charts, setCharts] = useState(null);
   const [reports, setReports] = useState({
     grossRevenue: 0,
     commission: 0,
@@ -29,6 +35,7 @@ export default function AdminDashboard() {
     setGuests(data.guests || []);
     setActivities(data.activities || []);
     if (data.reports) setReports(data.reports);
+    setCharts(data.charts);
   }, []);
 
   useEffect(() => {
@@ -90,23 +97,18 @@ export default function AdminDashboard() {
   const totalRevenue = Number(reports.grossRevenue || 0);
   const totalBookings = Number(reports.totalBookings || 0);
   const totalProperties = Number(reports.totalProperties || 0);
-  const avgHostRating = hosts.length > 0
-    ? (hosts.reduce((s, h) => s + Number(h.rating || 4.8), 0) / hosts.length).toFixed(1)
-    : '4.8';
-
-  const NavItem = ({ id, icon, label }) => (
-    <button className={`sidebar-link ${activeTab === id ? 'active' : ''}`} onClick={() => setActiveTab(id)}>
-      <span style={{ fontSize: 18 }}>{icon}</span><span>{label}</span>
-    </button>
-  );
+  const ratedHosts = hosts.filter(h => h.rating);
+  const avgHostRating = ratedHosts.length > 0
+    ? `${(ratedHosts.reduce((sum, h) => sum + Number(h.rating), 0) / ratedHosts.length).toFixed(1)}★`
+    : '—';
 
   if (!user) return <div style={{ minHeight: '100vh', background: '#080810', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><div style={{ color: '#D4AF37' }}>Loading...</div></div>;
 
   return (
-    <div style={{ minHeight: '100vh', background: '#080810', display: 'flex', fontFamily: 'Inter, sans-serif' }}>
+    <div className="dash-root" style={{ minHeight: '100vh', background: '#080810', display: 'flex', fontFamily: 'Inter, sans-serif' }}>
 
       {/* SIDEBAR */}
-      <aside style={{ width: 240, background: '#0f0f1c', borderRight: '1px solid rgba(212,175,55,0.1)', display: 'flex', flexDirection: 'column', padding: '24px 16px', position: 'fixed', top: 0, left: 0, bottom: 0 }}>
+      <aside className="dash-sidebar" style={{ width: 240, background: '#0f0f1c', borderRight: '1px solid rgba(212,175,55,0.1)', display: 'flex', flexDirection: 'column', padding: '24px 16px', position: 'fixed', top: 0, left: 0, bottom: 0 }}>
         <Link href="/" style={{ textDecoration: 'none' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 32, padding: '0 8px' }}>
             <div style={{ width: 34, height: 34, background: 'linear-gradient(135deg, #D4AF37, #f5d98a)', borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, color: '#080810', fontSize: 16 }}>R</div>
@@ -125,11 +127,11 @@ export default function AdminDashboard() {
         </div>
 
         <nav style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <NavItem id="overview" icon="📊" label="Overview" />
-          <NavItem id="hosts" icon="🏡" label={`Manage Hosts (${hosts.length})`} />
-          <NavItem id="guests" icon="👥" label={`Manage Guests (${guests.length})`} />
-          <NavItem id="activity" icon="📋" label="Activity Feed" />
-          <NavItem id="reports" icon="📈" label="Reports" />
+          <NavTab icon="📊" label="Overview" topic="adminOverview" active={activeTab === 'overview'} onSelect={() => setActiveTab('overview')} />
+          <NavTab icon="🏡" label={`Manage Hosts (${hosts.length})`} topic="adminHosts" active={activeTab === 'hosts'} onSelect={() => setActiveTab('hosts')} />
+          <NavTab icon="👥" label={`Manage Guests (${guests.length})`} topic="adminGuests" active={activeTab === 'guests'} onSelect={() => setActiveTab('guests')} />
+          <NavTab icon="📋" label="Activity Feed" topic="adminActivity" active={activeTab === 'activity'} onSelect={() => setActiveTab('activity')} />
+          <NavTab icon="📈" label="Reports" topic="adminReports" active={activeTab === 'reports'} onSelect={() => setActiveTab('reports')} />
         </nav>
 
         <button onClick={handleSignOut}
@@ -139,7 +141,7 @@ export default function AdminDashboard() {
       </aside>
 
       {/* MAIN */}
-      <main style={{ marginLeft: 240, flex: 1, padding: '32px 40px' }}>
+      <main className="dash-main" style={{ marginLeft: 240, flex: 1, padding: '32px 40px' }}>
 
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 36 }}>
@@ -150,6 +152,7 @@ export default function AdminDashboard() {
               {activeTab === 'guests' && '👥 Manage Guests'}
               {activeTab === 'activity' && '📋 Activity Feed'}
               {activeTab === 'reports' && '📈 Platform Reports'}
+              <InfoButton topic={TAB_INFO[activeTab]} />
             </h1>
             <p style={{ color: '#6b7280', fontSize: 14 }}>ResideX Admin Control Panel</p>
           </div>
@@ -161,25 +164,25 @@ export default function AdminDashboard() {
         {/* OVERVIEW */}
         {activeTab === 'overview' && (
           <>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 20, marginBottom: 36 }}>
+            <div className="responsive-grid-4" style={{ marginBottom: 36 }}>
               {[
-                { label: 'Total Hosts', value: hosts.length, icon: '🏡', color: '#D4AF37', sub: `${hosts.filter(h => h.status === 'Active').length} active` },
-                { label: 'Total Guests', value: guests.length, icon: '👥', color: '#60a5fa', sub: 'registered users' },
-                { label: 'Platform Commission', value: `$${Number(reports.commission || 0).toLocaleString()}`, icon: '💰', color: '#4ade80', sub: '12% of confirmed' },
-                { label: 'Total Bookings', value: totalBookings, icon: '📅', color: '#a78bfa', sub: 'all time' },
+                { label: 'Total Hosts', value: hosts.length, icon: '🏡', color: '#D4AF37', sub: `${hosts.filter(h => h.status === 'Active').length} active`, topic: 'adminTotalHosts' },
+                { label: 'Total Guests', value: guests.length, icon: '👥', color: '#60a5fa', sub: 'registered users', topic: 'adminTotalGuests' },
+                { label: 'Platform Commission', value: `$${Number(reports.commission || 0).toLocaleString()}`, icon: '💰', color: '#4ade80', sub: '12% of confirmed', topic: 'adminCommission' },
+                { label: 'Total Bookings', value: totalBookings, icon: '📅', color: '#a78bfa', sub: 'all time', topic: 'adminTotalBookings' },
               ].map(s => (
                 <div key={s.label} className="stat-card" style={{ position: 'relative', overflow: 'hidden' }}>
                   <div style={{ position: 'absolute', top: 16, right: 16, fontSize: 28, opacity: 0.4 }}>{s.icon}</div>
                   <div style={{ fontSize: 32, fontWeight: 800, color: s.color, marginBottom: 6 }}>{s.value}</div>
-                  <div style={{ color: '#9ca3af', fontSize: 13, marginBottom: 4 }}>{s.label}</div>
+                  <div style={{ color: '#9ca3af', fontSize: 13, marginBottom: 4 }}>{s.label}<InfoButton topic={s.topic} /></div>
                   <div style={{ color: '#6b7280', fontSize: 11 }}>{s.sub}</div>
                 </div>
               ))}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: 24 }}>
+            <div className="admin-columns">
               <div className="glass-card" style={{ padding: 24 }}>
-                <h3 style={{ color: '#fff', fontWeight: 700, marginBottom: 20, fontSize: 16 }}>Top Hosts by Earnings</h3>
+                <h3 style={{ color: '#fff', fontWeight: 700, marginBottom: 20, fontSize: 16 }}>Top Hosts by Earnings<InfoButton topic="adminTopHosts" /></h3>
                 {[...hosts].sort((a, b) => Number(b.earnings) - Number(a.earnings)).slice(0, 4).map((h, i) => (
                   <div key={h.id} style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16, padding: '10px', borderRadius: 10, background: 'rgba(255,255,255,0.02)' }}>
                     <div style={{ width: 28, height: 28, borderRadius: '50%', background: i === 0 ? 'linear-gradient(135deg, #D4AF37, #f5d98a)' : 'rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 800, color: i === 0 ? '#080810' : '#9ca3af', flexShrink: 0 }}>
@@ -196,13 +199,13 @@ export default function AdminDashboard() {
               </div>
 
               <div className="glass-card" style={{ padding: 24 }}>
-                <h3 style={{ color: '#fff', fontWeight: 700, marginBottom: 20, fontSize: 16 }}>Quick Stats</h3>
+                <h3 style={{ color: '#fff', fontWeight: 700, marginBottom: 20, fontSize: 16 }}>Quick Stats<InfoButton topic="adminQuickStats" /></h3>
                 {[
                   { label: 'Total Properties', value: totalProperties, color: '#D4AF37' },
                   { label: 'Active Hosts', value: hosts.filter(h => h.status === 'Active').length, color: '#4ade80' },
                   { label: 'Suspended Hosts', value: hosts.filter(h => h.status === 'Suspended').length, color: '#f87171' },
                   { label: 'Flagged Guests', value: guests.filter(g => g.status === 'Flagged').length, color: '#fb923c' },
-                  { label: 'Avg Host Rating', value: `${avgHostRating}★`, color: '#D4AF37' },
+                  { label: 'Avg Host Rating', value: avgHostRating, color: '#D4AF37' },
                   { label: 'Platform Commission (12%)', value: `$${Number(reports.commission || 0).toLocaleString()}`, color: '#4ade80' },
                 ].map(item => (
                   <div key={item.label} style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
@@ -221,10 +224,10 @@ export default function AdminDashboard() {
             <div style={{ marginBottom: 20 }}>
               <input className="input-dark" placeholder="🔍 Search hosts by name or email..." value={searchHosts} onChange={e => setSearchHosts(e.target.value)} style={{ maxWidth: 380 }} />
             </div>
-            <div className="glass-card" style={{ overflow: 'hidden' }}>
+            <div className="glass-card table-card">
               <table className="dark-table">
                 <thead>
-                  <tr><th>Host</th><th>Properties</th><th>Bookings</th><th>Earnings</th><th>Rating</th><th>Status</th><th>Actions</th></tr>
+                  <tr><th>Host</th><th>Properties</th><th>Bookings</th><th>Earnings</th><th>Rating</th><th>Status<InfoButton topic={TAB_INFO[activeTab]} title="Account status" /></th><th>Actions</th></tr>
                 </thead>
                 <tbody>
                   {filteredHosts.map(h => (
@@ -241,7 +244,7 @@ export default function AdminDashboard() {
                       <td><span style={{ color: '#D4AF37', fontWeight: 700 }}>{h.properties}</span></td>
                       <td>{h.bookings}</td>
                       <td style={{ color: '#4ade80', fontWeight: 700 }}>${Number(h.earnings).toLocaleString()}</td>
-                      <td style={{ color: '#D4AF37' }}>★ {h.rating}</td>
+                      <td style={{ color: '#D4AF37' }}>{h.rating ? `★ ${h.rating}` : '—'}</td>
                       <td><span className={`badge ${h.status === 'Active' ? 'badge-green' : 'badge-red'}`}>{h.status}</span></td>
                       <td>
                         <div style={{ display: 'flex', gap: 6 }}>
@@ -250,7 +253,7 @@ export default function AdminDashboard() {
                             {h.status === 'Active' ? '⏸ Suspend' : '▶ Activate'}
                           </button>
                           <button onClick={() => setDeleteModal({ type: 'host', data: h })}
-                            style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', borderRadius: 6, padding: '5px 10px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }}>
+                            style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', color: '#f87171', borderRadius: 6, padding: '5px 10px', fontSize: 11, cursor: 'pointer', fontWeight: 600 }} aria-label={`Remove ${h.name}`}>
                             🗑️
                           </button>
                         </div>
@@ -269,10 +272,10 @@ export default function AdminDashboard() {
             <div style={{ marginBottom: 20 }}>
               <input className="input-dark" placeholder="🔍 Search guests..." value={searchGuests} onChange={e => setSearchGuests(e.target.value)} style={{ maxWidth: 380 }} />
             </div>
-            <div className="glass-card" style={{ overflow: 'hidden' }}>
+            <div className="glass-card table-card">
               <table className="dark-table">
                 <thead>
-                  <tr><th>Guest</th><th>Bookings</th><th>Total Spent</th><th>Joined</th><th>Status</th><th>Actions</th></tr>
+                  <tr><th>Guest</th><th>Bookings</th><th>Total Spent</th><th>Joined</th><th>Status<InfoButton topic={TAB_INFO[activeTab]} title="Account status" /></th><th>Actions</th></tr>
                 </thead>
                 <tbody>
                   {filteredGuests.map(g => (
@@ -315,7 +318,7 @@ export default function AdminDashboard() {
         {/* ACTIVITY */}
         {activeTab === 'activity' && (
           <div className="glass-card" style={{ padding: 24 }}>
-            <h3 style={{ color: '#fff', fontWeight: 700, marginBottom: 24, fontSize: 16 }}>Live Activity Feed</h3>
+            <h3 style={{ color: '#fff', fontWeight: 700, marginBottom: 24, fontSize: 16 }}>Latest Activity<InfoButton topic="adminActivity" /></h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
               {activities.map((a, i) => (
                 <div key={a.id || i} style={{ display: 'flex', gap: 16, padding: '16px 0', borderBottom: i < activities.length - 1 ? '1px solid rgba(255,255,255,0.05)' : 'none' }}>
@@ -338,23 +341,25 @@ export default function AdminDashboard() {
         {/* REPORTS */}
         {activeTab === 'reports' && (
           <div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 20, marginBottom: 32 }}>
+            <div className="responsive-grid-3" style={{ marginBottom: 32 }}>
               {[
-                { label: 'Confirmed Gross Revenue', value: `$${totalRevenue.toLocaleString()}`, change: 'Live from bookings', icon: '📈' },
-                { label: 'Registered Users', value: String(hosts.length + guests.length), change: `${hosts.length} hosts · ${guests.length} guests`, icon: '👥' },
-                { label: 'Total Properties', value: String(totalProperties), change: `${reports.availabilityRate}% active`, icon: '🏡' },
+                { label: 'Confirmed Gross Revenue', value: `$${totalRevenue.toLocaleString()}`, change: 'Live from bookings', icon: '📈', topic: 'adminRevenue' },
+                { label: 'Registered Users', value: String(hosts.length + guests.length), change: `${hosts.length} hosts · ${guests.length} guests`, icon: '👥', topic: 'adminUsers' },
+                { label: 'Total Properties', value: String(totalProperties), change: `${reports.availabilityRate}% active`, icon: '🏡', topic: 'adminProperties' },
               ].map(s => (
                 <div key={s.label} className="stat-card">
                   <div style={{ fontSize: 28, marginBottom: 12 }}>{s.icon}</div>
                   <div style={{ fontSize: 30, fontWeight: 800, color: '#D4AF37', marginBottom: 6 }}>{s.value}</div>
-                  <div style={{ color: '#9ca3af', fontSize: 13, marginBottom: 4 }}>{s.label}</div>
+                  <div style={{ color: '#9ca3af', fontSize: 13, marginBottom: 4 }}>{s.label}<InfoButton topic={s.topic} /></div>
                   <div style={{ color: '#4ade80', fontSize: 12, fontWeight: 700 }}>{s.change}</div>
                 </div>
               ))}
             </div>
 
+            {charts && <AdminCharts charts={charts} />}
+
             <div className="glass-card" style={{ padding: 28 }}>
-              <h3 style={{ color: '#fff', fontWeight: 700, marginBottom: 24 }}>Platform Health Summary</h3>
+              <h3 style={{ color: '#fff', fontWeight: 700, marginBottom: 24 }}>Platform Health Summary<InfoButton topic="adminHealth" /></h3>
               {[
                 { metric: 'Total Platform Revenue (Gross)', value: `$${totalRevenue.toLocaleString()}` },
                 { metric: 'ResideX Commission (12%)', value: `$${Number(reports.commission || 0).toLocaleString()}` },

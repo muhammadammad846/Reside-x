@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
+import { handleError } from '@/lib/http';
 import { z } from 'zod';
-import { requireAuth, hashPassword, verifyPassword } from '@/lib/auth';
+import { newPassword as newPasswordSchema } from '@/lib/validation';
+import { requireAuth, hashPassword, verifyPassword, signToken, setAuthCookie } from '@/lib/auth';
 import { queryOne, runQuery, getInitials } from '@/lib/db';
 
 const profileSchema = z.object({
-  name: z.string().trim().min(2, 'Name must be at least 2 characters.'),
-  currentPassword: z.string().optional(),
-  newPassword: z.string().optional(),
+  name: z.string().trim().min(2, 'Name must be at least 2 characters.').max(80),
+  currentPassword: z.string().max(200).optional(),
+  newPassword: z.string().max(200).optional(),
 });
 
 export async function PATCH(request) {
@@ -24,8 +26,9 @@ export async function PATCH(request) {
     const avatar = getInitials(name);
 
     if (newPassword && newPassword.trim().length > 0) {
-      if (newPassword.length < 6) {
-        return NextResponse.json({ error: 'New password must be at least 6 characters.' }, { status: 400 });
+      const check = newPasswordSchema.safeParse(newPassword);
+      if (!check.success) {
+        return NextResponse.json({ error: check.error.issues[0].message }, { status: 400 });
       }
       if (!currentPassword) {
         return NextResponse.json({ error: 'Current password is required to set a new password.' }, { status: 400 });
@@ -36,7 +39,7 @@ export async function PATCH(request) {
         return NextResponse.json({ error: 'Current password is incorrect.' }, { status: 400 });
       }
       const newHash = await hashPassword(newPassword);
-      await runQuery(`UPDATE users SET name = ?, avatar = ?, password_hash = ? WHERE id = ?`, [
+      await runQuery(`UPDATE users SET name = ?, avatar = ?, password_hash = ?, token_version = token_version + 1 WHERE id = ?`, [
         name,
         avatar,
         newHash,
@@ -47,11 +50,13 @@ export async function PATCH(request) {
     }
 
     const updated = await queryOne(
-      `SELECT id, name, email, role, status, avatar, created_at FROM users WHERE id = ?`,
+      `SELECT id, name, email, role, status, avatar, created_at, token_version FROM users WHERE id = ?`,
       [user.id]
     );
-    return NextResponse.json({ user: updated });
+    const { token_version, ...safeUser } = updated;
+    // Keeps this session signed in after a password change ends the others.
+    return setAuthCookie(NextResponse.json({ user: safeUser }), await signToken(updated));
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to update profile.' }, { status: 500 });
+    return handleError(error, 'Failed to update profile.');
   }
 }
